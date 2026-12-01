@@ -471,7 +471,7 @@ export default function App() {
           name,
           regNo,
           isApp: Boolean(isNativeApp),
-          version: nativeVersion?.versionName || "1.2.0",
+          version: nativeVersion?.versionName || "1.3.0",
         }).then((res) => {
           if (res?.ok) {
             sessionStorage.setItem("vtopia_tp", String(Date.now()));
@@ -1078,12 +1078,12 @@ export default function App() {
                   <div className="settings-version-row">
                     <div>
                       <strong>
-                        Vtopia v{nativeVersion?.versionName || "1.2.0"}
+                        Vtopia v{nativeVersion?.versionName || "1.3.0"}
                       </strong>
                       <span className="settings-update-meta">
                         {appUpdate
                           ? `Up to date · Build ${nativeVersion?.versionCode ?? appUpdate.versionCode}`
-                          : `Build ${nativeVersion?.versionCode ?? 4}`}
+                          : `Build ${nativeVersion?.versionCode ?? 5}`}
                       </span>
                     </div>
                     <button
@@ -1134,7 +1134,7 @@ export default function App() {
                   </a>
                 </footer>
                 <div className="settings-version-footer">
-                  <span className="version-label">Vtopia v1.2.0</span>
+                  <span className="version-label">Vtopia v1.3.0</span>
                 </div>
               </>
             ) : null}

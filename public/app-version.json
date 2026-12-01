@@ -1,6 +1,6 @@
 {
-  "versionCode": 4,
-  "versionName": "1.2.0",
+  "versionCode": 5,
+  "versionName": "1.3.0",
   "downloadUrl": "https://github.com/kailashp-27/VITopia/releases/latest",
-  "releaseNotes": "Hostel leave application directly to VTOP, Attendance Matrix, 6 new themes, next 3 classes simulator per subject, upgraded captcha solver, and performance optimizations."
+  "releaseNotes": "Android 12h/24h background sync with new marks alerts & live sync notifications, Classroom Face Biometric Info, OD remarks, Home timetable multi-badge display & lab borders, and captcha/attendance fixes."
 }
