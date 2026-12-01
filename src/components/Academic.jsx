@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import {
   CalendarDays,
   ChevronDown,
+  FlaskConical,
+  ScanFace,
   TrendingUp,
   Check,
   CircleHelp,
@@ -82,7 +84,7 @@ function formatUpcomingDate(date) {
   });
 }
 
-function AttendanceHistoryModal({
+export function AttendanceHistoryModal({
   course,
   attendanceHistory,
   timetable = null,
@@ -121,15 +123,15 @@ function AttendanceHistoryModal({
     : course.attended;
   const displayTotal = projected.hasChanges ? projected.total : course.total;
   const numPct = projected.hasChanges
-    ? projected.percent
+    ? (projected.percent ?? 0)
     : course.total > 0
       ? (course.attended / course.total) * 100
       : Number.isFinite(course.percent)
         ? Number(course.percent)
-        : null;
+        : 0;
 
   let tier = "good";
-  if (numPct === null) tier = "neutral";
+  if (displayTotal === 0) tier = "neutral";
   else if (numPct < target) tier = "danger";
   else if (numPct <= 80) tier = "warning";
   else tier = "good";
@@ -177,128 +179,137 @@ function AttendanceHistoryModal({
       >
         <div className="attendance-history-header">
           <div className="attendance-history-heading-group">
-            <h2 id="attendance-history-heading">
-              {course.title || course.code}
-            </h2>
-            <div className="attendance-history-submeta">
-              <span className={`attendance-history-pct ${tier}`}>
-                {number(numPct)}%
-              </span>
-              {simDiffText ? (
-                <span className={`history-sim-delta is-${simDiffState}`}>
-                  {simDiffText}
-                </span>
-              ) : null}
-              <span className="attendance-history-ratio">
-                {displayAttended} / {displayTotal} classes
-              </span>
+            <div className="attendance-history-title-row">
+              <h2 id="attendance-history-heading">
+                {course.title || course.code}
+              </h2>
+              <button
+                type="button"
+                className="icon-button attendance-history-close"
+                aria-label="Close attendance history"
+                onClick={onClose}
+                autoFocus
+              >
+                <X size={18} />
+              </button>
             </div>
-            {counts.od > 0 ? (
-              <div className="attendance-history-od-note">
-                <span className="history-od-dot" aria-hidden="true" />
-                <span>
-                  On Duty in this class: <strong>{counts.od}</strong>
-                </span>
-              </div>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            className="icon-button attendance-history-close"
-            aria-label="Close attendance history"
-            onClick={onClose}
-            autoFocus
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="course-mini-sim-wrap">
-          <button
-            type="button"
-            className={`course-mini-sim-toggle ${simOpen ? "is-open" : ""}`}
-            aria-expanded={simOpen}
-            onClick={() => {
-              void triggerLightHaptic();
-              setSimOpen((open) => !open);
-            }}
-          >
-            <span>Simulate next 3 classes</span>
-            <ChevronDown size={15} aria-hidden="true" />
-          </button>
-
-          {simOpen ? (
-            <div className="course-mini-sim-panel">
-              {upcomingClasses.length ? (
-                <>
-                  <div className="course-mini-sim-list">
-                    {upcomingClasses.map((cls) => {
-                      const status = simChoices[cls.key] || "ignore";
-                      return (
-                        <div
-                          key={cls.key}
-                          className={`course-mini-sim-row status-${status}`}
-                        >
-                          <div className="mini-sim-row-info">
-                            <span className="mini-sim-row-date">
-                              {formatUpcomingDate(cls.date)}
-                            </span>
-                            <span className="mini-sim-row-time">
-                              {cls.start}–{cls.end}
-                              {cls.units > 1 ? ` · ${cls.units} hrs` : ""}
-                            </span>
-                          </div>
-                          <div className="mini-sim-row-actions">
-                            <button
-                              type="button"
-                              aria-pressed={status === "present"}
-                              className={`mini-sim-btn is-present ${status === "present" ? "active" : ""}`}
-                              onClick={() => toggleSimChoice(cls.key, "present")}
-                            >
-                              Present
-                            </button>
-                            <button
-                              type="button"
-                              aria-pressed={status === "absent"}
-                              className={`mini-sim-btn is-absent ${status === "absent" ? "active" : ""}`}
-                              onClick={() => toggleSimChoice(cls.key, "absent")}
-                            >
-                              Absent
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {projected.hasChanges ? (
-                    <div className="course-mini-sim-footer">
-                      <span>
-                        Projected:{" "}
-                        <strong className={`mini-sim-proj-val ${tier}`}>
-                          {number(projected.percent)}%
-                        </strong>{" "}
-                        ({projected.attended}/{projected.total})
-                      </span>
-                      <button
-                        type="button"
-                        className="text-button mini-sim-reset"
-                        onClick={() => setSimChoices({})}
-                      >
-                        Reset
-                      </button>
-                    </div>
+            <div className="attendance-history-stats-row">
+              <div className="attendance-history-stats-left">
+                <div className="attendance-history-submeta">
+                  <span className={`attendance-history-pct ${tier}`}>
+                    {number(numPct)}%
+                  </span>
+                  {simDiffText ? (
+                    <span className={`history-sim-delta is-${simDiffState}`}>
+                      {simDiffText}
+                    </span>
                   ) : null}
-                </>
-              ) : (
-                <p className="mini-sim-empty">
-                  {timetable?.available
-                    ? "No upcoming classes scheduled for this subject."
-                    : "Sync your timetable to simulate upcoming classes."}
-                </p>
-              )}
+                  <span className="attendance-history-ratio">
+                    {displayAttended} / {displayTotal} classes
+                  </span>
+                </div>
+                {counts.od > 0 ? (
+                  <div className="attendance-history-od-note">
+                    <span className="history-od-dot" aria-hidden="true" />
+                    <span>
+                      On Duty in this class: <strong>{counts.od}</strong>
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+
+              <button
+                type="button"
+                className={`course-mini-sim-trigger ${simOpen ? "is-open" : ""}`}
+                aria-expanded={simOpen}
+                onClick={() => {
+                  void triggerLightHaptic();
+                  setSimOpen((open) => !open);
+                }}
+              >
+                <FlaskConical size={13} aria-hidden="true" />
+                <span>Simulate</span>
+                <ChevronDown
+                  size={13}
+                  className="mini-sim-chevron"
+                  aria-hidden="true"
+                />
+              </button>
             </div>
-          ) : null}
+          </div>
         </div>
+
+        {simOpen ? (
+          <div className="course-mini-sim-panel">
+            {upcomingClasses.length ? (
+              <>
+                <div className="course-mini-sim-list">
+                  {upcomingClasses.map((cls) => {
+                    const status = simChoices[cls.key] || "ignore";
+                    return (
+                      <div
+                        key={cls.key}
+                        className={`course-mini-sim-row status-${status}`}
+                      >
+                        <div className="mini-sim-row-info">
+                          <span className="mini-sim-row-date">
+                            {formatUpcomingDate(cls.date)}
+                          </span>
+                          <span className="mini-sim-row-time">
+                            {cls.start}–{cls.end}
+                            {cls.units > 1 ? ` · ${cls.units} hrs` : ""}
+                          </span>
+                        </div>
+                        <div className="mini-sim-row-actions">
+                          <button
+                            type="button"
+                            aria-pressed={status === "present"}
+                            className={`mini-sim-btn is-present ${status === "present" ? "active" : ""}`}
+                            onClick={() => toggleSimChoice(cls.key, "present")}
+                          >
+                            Present
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={status === "absent"}
+                            className={`mini-sim-btn is-absent ${status === "absent" ? "active" : ""}`}
+                            onClick={() => toggleSimChoice(cls.key, "absent")}
+                          >
+                            Absent
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {projected.hasChanges ? (
+                  <div className="course-mini-sim-footer">
+                    <span>
+                      Projected:{" "}
+                      <strong className={`mini-sim-proj-val ${tier}`}>
+                        {number(projected.percent)}%
+                      </strong>{" "}
+                      ({projected.attended}/{projected.total})
+                    </span>
+                    <button
+                      type="button"
+                      className="text-button mini-sim-reset"
+                      onClick={() => setSimChoices({})}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <p className="mini-sim-empty">
+                {timetable?.available
+                  ? "No upcoming classes scheduled for this subject."
+                  : "Sync your timetable to simulate upcoming classes."}
+              </p>
+            )}
+          </div>
+        ) : null}
 
         {records.length ? (
           <div className="attendance-history-list" role="list">
@@ -326,6 +337,11 @@ function AttendanceHistoryModal({
                     {subParts.length ? (
                       <span className="history-row-meta">
                         {subParts.join(" · ")}
+                      </span>
+                    ) : null}
+                    {rec.kind === "od" && (rec.remarks || rec.reason) ? (
+                      <span className="od-reason-line">
+                        Remarks: {(rec.remarks || rec.reason || "").trim()}
                       </span>
                     ) : null}
                   </div>
@@ -357,6 +373,7 @@ export function CourseTable({
   attendanceHistory = null,
   timetable = null,
   calendar = null,
+  onOpenBiometric = null,
 }) {
   const [selectedCourse, setSelectedCourse] = useState(null);
 
@@ -384,6 +401,27 @@ export function CourseTable({
 
   return (
     <div className="attendance-screen-wrapper">
+      {onOpenBiometric ? (
+        <button
+          type="button"
+          className="biometric-entry-card"
+          onClick={() => {
+            void triggerLightHaptic();
+            onOpenBiometric();
+          }}
+        >
+          <span className="biometric-entry-left">
+            <ScanFace size={18} aria-hidden="true" />
+            <span>
+              <strong>Biometric Info</strong>
+              <small>Classroom punch history &amp; status guide</small>
+            </span>
+          </span>
+          <span className="biometric-entry-arrow" aria-hidden="true">
+            ›
+          </span>
+        </button>
+      ) : null}
       {sortedCourses.length ? (
         <div className="course-list attendance-card-grid">
           {sortedCourses.map((c) => {
@@ -392,9 +430,9 @@ export function CourseTable({
                 ? (c.attended / c.total) * 100
                 : Number.isFinite(c.percent)
                   ? Number(c.percent)
-                  : null;
+                  : 0;
             let tier = "good";
-            if (numPct === null) tier = "neutral";
+            if (c.total === 0) tier = "neutral";
             else if (numPct < 75) tier = "danger";
             else if (numPct <= 80) tier = "warning";
             else tier = "good";
@@ -587,7 +625,7 @@ export function Calculator({ course, target, onClose }) {
 
         <h2 id="calc-heading">Attendance calculator</h2>
         <p>{course.title}</p>
-        <Ring percent={projected.percent} label="projected attendance" />
+        <Ring percent={projected.percent ?? 0} label="projected attendance" />
         <div className="projection-sliders">
           <label className="range-label">
             <span>
@@ -634,7 +672,7 @@ export function Calculator({ course, target, onClose }) {
         </div>
         <p className="projected-count" aria-live="polite">
           {projected.attended} / {projected.total} classes ·{" "}
-          {number(projected.percent)}%
+          {number(projected.percent ?? 0)}%
         </p>
         <div className="calculator-result">
           {projected.percent === null

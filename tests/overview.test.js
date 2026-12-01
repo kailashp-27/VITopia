@@ -229,4 +229,17 @@ test("overview fetches read-only details with bounded OD concurrency and partial
   assert.equal(partial.timetable.available, true);
   assert.equal(partial.ods.available, false);
   assert.equal(partial.feedback.available, false);
+
+  client.authenticated = async (path) => {
+    if (path === "processViewTimeTable") return timetableHTML;
+    if (path === "processViewStudentAttendance") {
+      return `<table id="AttendanceDetailDataTable"><tr><th>Course Detail</th></tr><tr><td>No Record(s) Found</td></tr></table>`;
+    }
+    return "<p>Unavailable</p>";
+  };
+  const earlySem = await fetchOverview(client, "SEM2026");
+  assert.equal(earlySem.ods.available, true);
+  assert.equal(earlySem.ods.hours, 0);
+  assert.equal(earlySem.ods.emptyReason, "No attendance posted yet");
+  assert.deepEqual(earlySem.ods.items, []);
 });

@@ -157,6 +157,7 @@ export function collectOdItems(data) {
         hours: Number.isFinite(Number(rec.hours)) ? Number(rec.hours) : 1,
         status: rec.rawStatus || rec.status || "On Duty",
         ...(rec.remarks ? { remarks: rec.remarks } : {}),
+        ...(rec.reason ? { reason: rec.reason } : {}),
       });
     }
   }

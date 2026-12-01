@@ -1,5 +1,9 @@
 import { prepare, readBody, sendError } from "../lib/http.js";
 import { AppError } from "../lib/errors.js";
+import {
+  isOfficialRegNo,
+  isValidStudentTelemetry,
+} from "../src/telemetry-filter.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
@@ -51,8 +55,8 @@ export async function loadStore(store, loadRemote = (store === usersStore)) {
         if (data && typeof data === "object") {
           const items = Array.isArray(data) ? data : Object.values(data);
           for (const u of items) {
-            if (u && (u.name || u.regNo)) {
-              const k = (u.regNo || u.name).toLowerCase().trim();
+            if (u && isValidStudentTelemetry(u.name, u.regNo)) {
+              const k = u.regNo.trim().toLowerCase();
               store.set(k, { ...u, id: k });
             }
           }
@@ -79,8 +83,8 @@ export async function loadStore(store, loadRemote = (store === usersStore)) {
         }
         if (Array.isArray(arr)) {
           for (const u of arr) {
-            if (u && (u.name || u.regNo)) {
-              const k = (u.regNo || u.name).toLowerCase().trim();
+            if (u && isValidStudentTelemetry(u.name, u.regNo)) {
+              const k = u.regNo.trim().toLowerCase();
               store.set(k, { ...u, id: k });
             }
           }
@@ -98,8 +102,8 @@ export async function loadStore(store, loadRemote = (store === usersStore)) {
         const arr = JSON.parse(raw);
         if (Array.isArray(arr)) {
           for (const u of arr) {
-            if (u && (u.name || u.regNo)) {
-              const k = (u.regNo || u.name).toLowerCase().trim();
+            if (u && isValidStudentTelemetry(u.name, u.regNo)) {
+              const k = u.regNo.trim().toLowerCase();
               store.set(k, { ...u, id: k });
             }
           }
@@ -114,8 +118,8 @@ export async function loadStore(store, loadRemote = (store === usersStore)) {
     const arr = JSON.parse(raw);
     if (Array.isArray(arr)) {
       for (const u of arr) {
-        if (u && (u.name || u.regNo)) {
-          const k = (u.regNo || u.name).toLowerCase().trim();
+        if (u && isValidStudentTelemetry(u.name, u.regNo)) {
+          const k = u.regNo.trim().toLowerCase();
           const existing = store.get(k);
           if (!existing) {
             store.set(k, { ...u, id: k });
@@ -206,15 +210,15 @@ export function createAdminHandler(store = usersStore) {
         const regNo =
           typeof body?.regNo === "string" ? body.regNo.trim().toUpperCase() : "";
 
-        if (!name && !regNo) {
+        if (!isValidStudentTelemetry(name, regNo)) {
           res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ ok: false }));
+          res.end(JSON.stringify({ ok: false, ignored: true }));
           return;
         }
 
-        const key = (regNo || name).toLowerCase();
+        const key = regNo.toLowerCase();
         
-        // Find existing record by regNo, name, or username prefix
+        // Find existing record by regNo or name
         let existingKey = null;
         if (store.has(key)) {
           existingKey = key;
@@ -227,9 +231,7 @@ export function createAdminHandler(store = usersStore) {
 
             if (
               (vReg && currentReg && vReg === currentReg) ||
-              (vName && currentName && vName === currentName) ||
-              (currentReg && vName.includes(currentReg)) ||
-              (vReg && currentName.includes(vReg))
+              (vName && currentName && vName === currentName)
             ) {
               existingKey = k;
               break;
@@ -242,19 +244,17 @@ export function createAdminHandler(store = usersStore) {
           store.delete(existingKey);
         }
 
-        // Prefer official registration format (e.g. 24BRS1382 over KAILASH1382)
-        const isOfficialReg = (r) => /^[0-9]{2}[A-Z]{3}[0-9]{4}$/i.test(r || "");
-        let finalRegNo = regNo || existing?.regNo || "";
-        if (existing?.regNo && isOfficialReg(existing.regNo) && !isOfficialReg(regNo)) {
+        let finalRegNo = regNo;
+        if (existing?.regNo && isOfficialRegNo(existing.regNo) && !isOfficialRegNo(regNo)) {
           finalRegNo = existing.regNo;
         }
 
-        let finalName = name || existing?.name || "Student";
+        let finalName = name;
         if (existing?.name && existing.name.length > finalName.length) {
           finalName = existing.name;
         }
 
-        const finalKey = (finalRegNo || finalName).toLowerCase();
+        const finalKey = finalRegNo.toLowerCase();
 
         const record = {
           id: finalKey,

@@ -8,8 +8,8 @@ import {
   User,
   X,
 } from "lucide-react";
-import { Ring } from "../components/Academic.jsx";
-import { overallAttendance } from "../calc.js";
+import { AttendanceHistoryModal, Ring } from "../components/Academic.jsx";
+import { attendancePlan, overallAttendance } from "../calc.js";
 import { academicDayStatus, todayISO } from "../calendar-utils.js";
 import {
   weekDates,
@@ -21,8 +21,15 @@ import { readFacultyCabins } from "../db.js";
 import { useBackOverlay } from "../hooks/useBackOverlay.js";
 import { collectOdItems } from "../attendance-history.js";
 import { triggerLightHaptic } from "../native-bridge.js";
+import { getTimetableBadgeLayout } from "../timetable-badges.js";
 
-function renderTimetableWidget(item, widgetType, attendanceMap) {
+const isLabSession = (item) =>
+  /lab|^lo$/i.test(item?.type || "") ||
+  /^L\d/i.test(item?.slot || "") ||
+  /\blab\b/i.test(item?.title || item?.courseTitle || "");
+
+function renderTimetableWidget(item, widgetType, attendanceMap, compact = false) {
+  const baseClass = compact ? "class-meta-chip" : "class-widget";
   if (widgetType === "none") return null;
   if (widgetType === "attendance") {
     const course = attendanceMap.get(item.code);
@@ -38,20 +45,17 @@ function renderTimetableWidget(item, widgetType, attendanceMap) {
       } else {
         statusClass = "good";
       }
-    } else if (course && Number.isFinite(course.percent)) {
-      const numPct = Number(course.percent);
+    } else if (course) {
+      const numPct = Number.isFinite(course.percent)
+        ? Number(course.percent)
+        : 0;
       pct = `${numPct.toFixed(1)}%`;
-      if (numPct < 75) {
-        statusClass = "danger";
-      } else if (numPct <= 80) {
-        statusClass = "warning";
-      } else {
-        statusClass = "good";
-      }
+      statusClass = "neutral";
     }
     return (
       <span
-        className={`class-widget attendance-widget ${statusClass}`}
+        key="attendance"
+        className={`${baseClass} attendance-widget ${statusClass}`}
         title={
           course
             ? `${course.attended}/${course.total} attended (${pct})`
@@ -65,7 +69,8 @@ function renderTimetableWidget(item, widgetType, attendanceMap) {
   if (widgetType === "venue") {
     return (
       <span
-        className="class-widget venue-widget"
+        key="venue"
+        className={`${baseClass} venue-widget`}
         title={item.venue || "Room not listed"}
       >
         <MapPin size={11} />
@@ -76,7 +81,8 @@ function renderTimetableWidget(item, widgetType, attendanceMap) {
   if (widgetType === "slot") {
     return (
       <span
-        className="class-widget slot-widget"
+        key="slot"
+        className={`${baseClass} slot-widget`}
         title={item.slot || "Slot not listed"}
       >
         {item.slot || "—"}
@@ -86,7 +92,24 @@ function renderTimetableWidget(item, widgetType, attendanceMap) {
   return null;
 }
 
-function CourseBottomSheet({ item, data, onClose, cabins = {} }) {
+function resolveMatchingCourse(courses = [], item) {
+  if (!item) return null;
+  const matching = courses.filter((c) => c.code === item.code);
+  if (matching.length <= 1) return matching[0] || null;
+  const itemIsLab = isLabSession(item);
+  return (
+    matching.find((c) => /lab/i.test(c.type || "") === itemIsLab) ||
+    matching[0]
+  );
+}
+
+function CourseBottomSheet({
+  item,
+  data,
+  onClose,
+  onOpenHistory,
+  cabins = {},
+}) {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === "Escape") onClose();
@@ -97,15 +120,41 @@ function CourseBottomSheet({ item, data, onClose, cabins = {} }) {
 
   if (!item) return null;
 
-  const course = (data.attendance || []).find((c) => c.code === item.code);
+  const course = resolveMatchingCourse(data.attendance || [], item);
   const titles = new Map(
     (data.attendance || []).map((c) => [c.code, c.title]),
   );
   const title = titles.get(item.code) || item.title || item.code;
   const faculty = item.faculty || course?.faculty;
   const cabin = cabins[faculty] || item.cabin || course?.cabin;
-  const percent = course ? course.percent : null;
-  const isWarning = percent !== null && percent < 75;
+  const percent = course
+    ? course.total > 0
+      ? (course.attended / course.total) * 100
+      : Number.isFinite(course.percent)
+        ? course.percent
+        : 0
+    : null;
+  const plan =
+    course && course.total > 0
+      ? attendancePlan(course.attended, course.total, 75)
+      : null;
+  const bufferLabel = !course
+    ? null
+    : course.total === 0
+      ? "No classes recorded yet"
+      : plan && plan.attend > 0
+        ? `Attend next ${plan.attend} class${plan.attend === 1 ? "" : "es"} for 75%`
+        : plan && plan.skip > 0
+          ? `Can skip ${plan.skip} class${plan.skip === 1 ? "" : "es"}`
+          : "Right at 75% — attend next";
+  const bufferTone =
+    !course || course.total === 0
+      ? "neutral"
+      : plan && plan.attend > 0
+        ? "danger"
+        : plan && plan.skip > 0
+          ? "good"
+          : "warning";
 
   return (
     <div
@@ -148,11 +197,24 @@ function CourseBottomSheet({ item, data, onClose, cabins = {} }) {
                     <strong>{course.attended}</strong> / {course.total} classes
                     attended
                   </div>
-                  <span
-                    className={`sheet-status-tag ${isWarning ? "warning" : "good"}`}
-                  >
-                    {isWarning ? "Below 75% threshold" : "Above 75% threshold"}
-                  </span>
+                  {bufferLabel ? (
+                    <span className={`sheet-attendance-buffer is-${bufferTone}`}>
+                      {bufferLabel}
+                    </span>
+                  ) : null}
+                  {onOpenHistory ? (
+                    <button
+                      type="button"
+                      className="sheet-history-btn"
+                      onClick={() => {
+                        void triggerLightHaptic();
+                        onOpenHistory(course);
+                      }}
+                    >
+                      <span>View</span>
+                      <span aria-hidden="true">›</span>
+                    </button>
+                  ) : null}
                 </>
               ) : (
                 <div className="sheet-attendance-ratio">
@@ -289,6 +351,7 @@ function DailyTimetable({
   const attendanceMap = new Map(
     (data.attendance || []).map((course) => [course.code, course]),
   );
+  const badgeLayout = getTimetableBadgeLayout(timetableWidget);
   return (
     <section className="daily-timetable">
       <div className="section-heading">
@@ -358,10 +421,11 @@ function DailyTimetable({
               const timing =
                 date === today ? classTiming(item, minutes) : "upcoming";
               const isCurrent = date === today && timing === "current";
+              const isLab = isLabSession(item);
               return (
                 <article
                   key={`${item.code}-${item.start}-${item.type}`}
-                  className={`daily-class ${date === today ? timing : ""} ${isCurrent ? "highlighted is-current" : ""}`}
+                  className={`daily-class layout-${badgeLayout.count} ${date === today ? timing : ""} ${isCurrent ? "highlighted is-current" : ""} ${isLab ? "is-lab" : ""}`}
                   onClick={() => onSelectClass(item)}
                   role="button"
                   tabIndex={0}
@@ -385,14 +449,23 @@ function DailyTimetable({
                     >
                       {titles.get(item.code) || item.title || item.code}
                     </h3>
+                    {badgeLayout.sub.length ? (
+                      <div className="class-meta-strip">
+                        {badgeLayout.sub.map((id) =>
+                          renderTimetableWidget(item, id, attendanceMap, true),
+                        )}
+                      </div>
+                    ) : null}
                   </div>
-                  <div className="class-right">
-                    {renderTimetableWidget(
-                      item,
-                      timetableWidget,
-                      attendanceMap,
-                    )}
-                  </div>
+                  {badgeLayout.right ? (
+                    <div className="class-right">
+                      {renderTimetableWidget(
+                        item,
+                        badgeLayout.right,
+                        attendanceMap,
+                      )}
+                    </div>
+                  ) : null}
                 </article>
               );
             })}
@@ -491,11 +564,15 @@ function OdDetailsModal({ open, data, onClose }) {
                 item.slot || "",
                 item.timing || "",
               ].filter(Boolean);
+              const odReason = (item.remarks || item.reason || "").trim();
               const hrs = Number(item.hours) || 1;
+              const isLab = hrs >= 2 || isLabSession(item);
+              const hasExtraStatus =
+                item.status && !/^(?:on[ -]?duty|od)$/i.test(item.status);
               return (
                 <div
                   key={`${item.courseCode}-${item.date}-${item.slot}-${idx}`}
-                  className="attendance-history-row od-entry-row"
+                  className={`attendance-history-row od-entry-row ${isLab ? "is-lab" : ""}`}
                   role="listitem"
                 >
                   <div className="history-row-left">
@@ -507,16 +584,15 @@ function OdDetailsModal({ open, data, onClose }) {
                         {metaParts.join(" · ")}
                       </span>
                     ) : null}
-                  </div>
-                  <div className="od-row-right">
-                    <span className="history-status-chip od">
-                      {hrs} {hrs === 1 ? "hr" : "hrs"}
-                    </span>
-                    {item.status &&
-                    !/^(?:on[ -]?duty|od)$/i.test(item.status) ? (
-                      <span className="od-status-note">{item.status}</span>
+                    {odReason ? (
+                      <span className="od-reason-line">Remarks: {odReason}</span>
                     ) : null}
                   </div>
+                  {hasExtraStatus ? (
+                    <div className="od-row-right">
+                      <span className="od-status-note">{item.status}</span>
+                    </div>
+                  ) : null}
                 </div>
               );
             })}
@@ -527,7 +603,9 @@ function OdDetailsModal({ open, data, onClose }) {
             <p>
               {ods?.available
                 ? hours === 0
-                  ? "No On-Duty (OD) classes recorded this semester yet."
+                  ? ods.emptyReason
+                    ? "No attendance posted yet for this semester."
+                    : "No On-Duty (OD) classes recorded this semester yet."
                   : "OD entries haven't been synced yet. Sync again to load the full OD list from VTOP."
                 : "OD details are unavailable right now. Sync your VTOP account to fetch OD records."}
             </p>
@@ -545,6 +623,7 @@ export default function Overview({
 }) {
   const [now, setNow] = useState(() => new Date());
   const [selectedClass, setSelectedClass] = useState(null);
+  const [historyCourse, setHistoryCourse] = useState(null);
   const [odModalOpen, setOdModalOpen] = useState(false);
   const [cabins, setCabins] = useState({});
 
@@ -589,7 +668,9 @@ export default function Overview({
               {overall.attended} / {overall.total} classes
             </span>
           </div>
-          <Ring percent={overall.percent} />
+          <Ring
+            percent={overall.percent ?? (data.attendance.length ? 0 : null)}
+          />
         </section>
       </div>
 
@@ -632,7 +713,9 @@ export default function Overview({
             {ods?.available && Number.isFinite(ods.hours)
               ? ods.hours > 40
                 ? `${ods.hours - 40} hours above limit · Tap for list`
-                : "Tap to view OD list"
+                : ods.hours === 0 && ods.emptyReason
+                  ? ods.emptyReason
+                  : "Tap to view OD list"
               : data.overview
                 ? "Unavailable from VTOP"
                 : "Check after your next sync"}
@@ -659,9 +742,22 @@ export default function Overview({
           item={selectedClass}
           data={data}
           onClose={() => setSelectedClass(null)}
+          onOpenHistory={(course) => {
+            setSelectedClass(null);
+            setHistoryCourse(course);
+          }}
           cabins={cabins}
         />
       ) : null}
+
+      <AttendanceHistoryModal
+        course={historyCourse}
+        attendanceHistory={data.overview?.attendanceHistory}
+        timetable={data.overview?.timetable}
+        calendar={data.calendar}
+        target={75}
+        onClose={() => setHistoryCourse(null)}
+      />
 
       <OdDetailsModal
         open={odModalOpen}

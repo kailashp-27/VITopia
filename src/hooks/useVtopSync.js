@@ -5,9 +5,31 @@ import {
   fetchCalendar,
   fetchCaptcha,
   fetchOverview,
+  getApiBase,
   pingTelemetry,
 } from "../api-client.js";
 import { prepareVerification } from "../captcha-flow.js";
+import { isValidStudentTelemetry } from "../telemetry-filter.js";
+import {
+  cancelSyncNotification,
+  clearBackgroundCredentials,
+  isCapacitorNative,
+  requestSyncNotificationPermission,
+  saveBackgroundCredentials,
+  showSyncNotification,
+} from "../native-bridge.js";
+
+function estimateSyncPercent(message = "") {
+  const lower = String(message).toLowerCase();
+  if (lower.includes("calendar")) return 92;
+  if (lower.includes("timetable") || lower.includes("overview")) return 82;
+  if (lower.includes("marks")) return 70;
+  if (lower.includes("attendance")) return 55;
+  if (lower.includes("semester")) return 40;
+  if (lower.includes("logging in") || lower.includes("signing in")) return 25;
+  if (lower.includes("reading") || lower.includes("verification")) return 15;
+  return 10;
+}
 
 export function useVtopSync({
   online,
@@ -63,6 +85,14 @@ export function useVtopSync({
           setPassword(login.password);
           setSaved(true);
           setRemember(true);
+          if (isCapacitorNative()) {
+            void saveBackgroundCredentials({
+              username: login.username,
+              password: login.password,
+              semesterId: data?.semester?.id || "",
+              apiBase: getApiBase() || "https://vtopia-chennai.vercel.app",
+            });
+          }
         }
       })
       .catch(() => {
@@ -86,13 +116,21 @@ export function useVtopSync({
     abort.current?.abort();
     abort.current = null;
     setBusy(false);
+    void cancelSyncNotification();
   }
 
   async function storeLogin() {
     setSaving(true);
     setError("");
     try {
-      await saveLogin(username.trim().toUpperCase(), password);
+      const normalizedUser = username.trim().toUpperCase();
+      await saveLogin(normalizedUser, password);
+      void saveBackgroundCredentials({
+        username: normalizedUser,
+        password,
+        semesterId: semesterId || data?.semester?.id || "",
+        apiBase: getApiBase() || "https://vtopia-chennai.vercel.app",
+      });
       setSaved(true);
       setRemember(true);
       setEditing(false);
@@ -109,6 +147,7 @@ export function useVtopSync({
   async function forgetLogin() {
     try {
       await clearLogin();
+      void clearBackgroundCredentials();
       setSaved(false);
       setRemember(false);
       setPassword("");
@@ -164,6 +203,21 @@ export function useVtopSync({
     }
   }
 
+  function updateSyncStatus(message, pct) {
+    setProgress(message);
+    if (message) {
+      void showSyncNotification({
+        title: "Syncing VTOP",
+        message,
+        progress: pct ?? estimateSyncPercent(message),
+        max: 100,
+        indeterminate: false,
+        ongoing: true,
+        done: false,
+      });
+    }
+  }
+
   async function buildCredentialPayload(signal, activeChallenge = challenge) {
     if (!username.trim() || !password)
       throw new Error("Enter your VTOP username and password first.");
@@ -174,7 +228,10 @@ export function useVtopSync({
       load: () => getChallenge(signal),
       read: async (image) => {
         const { readCaptcha } = await import("../captcha-reader.js");
-        return readCaptcha(image, { signal, onProgress: setProgress });
+        return readCaptcha(image, {
+          signal,
+          onProgress: (msg) => updateSyncStatus(msg, 15),
+        });
       },
     });
     signal.throwIfAborted();
@@ -190,11 +247,19 @@ export function useVtopSync({
     }
     if (remember) {
       try {
-        await saveLogin(username.trim().toUpperCase(), password);
+        const normalizedUser = username.trim().toUpperCase();
+        await saveLogin(normalizedUser, password);
+        void saveBackgroundCredentials({
+          username: normalizedUser,
+          password,
+          semesterId: semesterId || data?.semester?.id || "",
+          apiBase: getApiBase() || "https://vtopia-chennai.vercel.app",
+        });
       } catch {}
     } else if (saved) {
       try {
         await clearLogin();
+        void clearBackgroundCredentials();
       } catch {}
       setSaved(false);
     }
@@ -220,7 +285,8 @@ export function useVtopSync({
     setCompleted(false);
     setError("");
     setErrorCode("");
-    setProgress("Connecting to VTOP…");
+    void requestSyncNotificationPermission();
+    updateSyncStatus("Connecting to VTOP…", 10);
     onStart?.();
     const controller = new AbortController();
     abort.current = controller;
@@ -235,12 +301,19 @@ export function useVtopSync({
         payload = { token, semesterId };
       } else {
         payload = await buildCredentialPayload(signal);
-        if (!payload) return;
+        if (!payload) {
+          void cancelSyncNotification();
+          return;
+        }
       }
 
       let result;
       try {
-        result = await syncRequest(payload, setProgress, signal);
+        result = await syncRequest(
+          payload,
+          (msg) => updateSyncStatus(msg),
+          signal,
+        );
       } catch (firstError) {
         if (
           semesterOnly &&
@@ -251,10 +324,17 @@ export function useVtopSync({
         ) {
           setToken(null);
           onSession?.(null);
-          setProgress("Session expired — signing in again…");
+          updateSyncStatus("Session expired — signing in again…", 20);
           payload = await buildCredentialPayload(signal, null);
-          if (!payload) return;
-          result = await syncRequest(payload, setProgress, signal);
+          if (!payload) {
+            void cancelSyncNotification();
+            return;
+          }
+          result = await syncRequest(
+            payload,
+            (msg) => updateSyncStatus(msg),
+            signal,
+          );
         } else {
           throw firstError;
         }
@@ -274,7 +354,8 @@ export function useVtopSync({
       await onData?.(result.data);
 
       let overviewFailed = false;
-      setProgress("Fetching timetable, ODs and feedback status…");
+      let overviewErrorMsg = "";
+      updateSyncStatus("Fetching timetable, ODs and feedback status…", 82);
       try {
         const extra = await fetchOverview(
           result.token,
@@ -284,21 +365,16 @@ export function useVtopSync({
         const overview = extra.overview;
         await onOverview?.(overview, result.data.semester.id);
         const studentRegNo = (
-          overview?.profile?.registration ||
-          earlyReg ||
-          ""
-        ).trim().toUpperCase();
-        const studentName = (
-          overview?.profile?.name ||
-          result.data?.student?.name ||
-          earlyName ||
-          "Student"
-        ).trim();
-        if (studentName || studentRegNo) {
+          overview?.profile?.registration || ""
+        )
+          .trim()
+          .toUpperCase();
+        const studentName = (overview?.profile?.name || "").trim();
+        if (isValidStudentTelemetry(studentName, studentRegNo)) {
           void pingTelemetry({
             name: studentName,
             regNo: studentRegNo,
-            isApp: false,
+            isApp: isCapacitorNative(),
             version: "1.2.0",
           });
         }
@@ -312,12 +388,13 @@ export function useVtopSync({
           !overview.ods?.available ||
           !overview.feedback?.available ||
           !overview.exams?.available;
-      } catch {
+      } catch (err) {
         if (controller.signal.aborted) return;
         overviewFailed = true;
+        overviewErrorMsg = err?.message || "";
       }
 
-      setProgress("Fetching academic calendar…");
+      updateSyncStatus("Fetching academic calendar…", 92);
       try {
         const calendar = await fetchCalendar(
           result.token,
@@ -327,17 +404,30 @@ export function useVtopSync({
         await onCalendar?.(calendar, result.data.semester.id);
         setProgress(
           overviewFailed
-            ? "Synced. Some overview details are unavailable from VTOP."
+            ? overviewErrorMsg
+              ? `Synced attendance & marks, but overview failed: ${overviewErrorMsg}`
+              : "Synced. Some overview details are unavailable from VTOP."
             : "Synced.",
         );
       } catch {
         if (controller.signal.aborted) return;
         setProgress(
-          "Attendance and marks synced. Academic calendar could not be fetched.",
+          overviewFailed && overviewErrorMsg
+            ? `Attendance and marks synced. Overview failed: ${overviewErrorMsg}`
+            : "Attendance and marks synced. Academic calendar could not be fetched.",
         );
       }
       setCompleted(true);
       didSucceed = true;
+      void showSyncNotification({
+        title: "Vtopia",
+        message: "Synced properly",
+        progress: 100,
+        max: 100,
+        indeterminate: false,
+        ongoing: false,
+        done: true,
+      });
       onSuccess?.();
     } catch (failure) {
       setToken(null);
@@ -352,6 +442,7 @@ export function useVtopSync({
           setError("");
           setErrorCode("");
           setProgress("Loading verification image…");
+          void cancelSyncNotification();
           try {
             const freshController = new AbortController();
             const freshSignal = AbortSignal.any([
@@ -368,7 +459,17 @@ export function useVtopSync({
             );
           }
         } else {
+          setChallenge(null);
           showFailure(failure);
+          void showSyncNotification({
+            title: "VTOP sync failed",
+            message: failure?.message || "Sync could not finish.",
+            progress: 0,
+            max: 100,
+            indeterminate: false,
+            ongoing: false,
+            done: true,
+          });
         }
       }
     } finally {

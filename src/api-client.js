@@ -70,6 +70,19 @@ export async function fetchCalendar(token, semesterId, signal) {
     throw apiError(result, "The academic calendar could not be fetched.");
   return result.calendar;
 }
+export async function fetchBiometric(token, date, signal) {
+  const response = await fetch(apiUrl("/api/biometric"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, date }),
+    cache: "no-store",
+    signal,
+  });
+  const result = await response.json();
+  if (!response.ok)
+    throw apiError(result, "Biometric history could not be fetched.");
+  return result;
+}
 export async function fetchHostelLeave(token, signal) {
   const response = await fetch(apiUrl("/api/hostel-leave"), {
     method: "POST",

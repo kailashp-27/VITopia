@@ -72,3 +72,15 @@ test("browser client preserves Google and image-captcha error codes", async (t) 
     { code: "SESSION_EXPIRED" },
   );
 });
+test("authenticated requests treat /vtop/login landing page (#stdForm) as SESSION_EXPIRED", async () => {
+  const client = new VtopClient(
+    { authorizedID: "24BRS1382", csrf: "csrf-1" },
+    async () =>
+      new Response(
+        '<form id="stdForm" action="/vtop/prelogin/setup"></form><form id="sessionExpireCheckForm"></form>',
+      ),
+  );
+  await assert.rejects(client.authenticated("processViewStudentAttendance"), {
+    code: "SESSION_EXPIRED",
+  });
+});

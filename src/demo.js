@@ -54,6 +54,7 @@ export const demo = {
           timing: "MON, 08:00 - 08:50",
           hours: 1,
           status: "On Duty",
+          remarks: "TECHNO COMMITTEE",
         },
         {
           date: "10-Nov-2026",
@@ -63,6 +64,7 @@ export const demo = {
           timing: "TUE, 09:50 - 11:30",
           hours: 2,
           status: "On Duty",
+          remarks: "ROBO TECH EXPO",
         },
         {
           date: "11-Nov-2026",
@@ -72,6 +74,7 @@ export const demo = {
           timing: "WED, 11:00 - 11:50",
           hours: 1,
           status: "On Duty",
+          remarks: "Hack Club",
         },
       ],
     },
@@ -443,4 +446,21 @@ export const demo = {
       ],
     },
   ],
+  biometric: {
+    date: "09-Mar-2026",
+    records: [
+      {
+        slNo: "1",
+        venue: "AB2-707",
+        punchTime: "09-Mar-2026 07:54:08",
+        status: "Punched outside Attendance Hours",
+      },
+      {
+        slNo: "2",
+        venue: "AB2-707",
+        punchTime: "09-Mar-2026 08:00:23",
+        status: "Posted",
+      },
+    ],
+  },
 };

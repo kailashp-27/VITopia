@@ -33,6 +33,8 @@ import {
 import { demo } from "./demo.js";
 import { unreadMarksCourses } from "./marks-updates.js";
 import {
+  clearBackgroundCredentials,
+  consumePendingBackgroundSync,
   getNativeAppVersion,
   initNativeBridge,
   isCapacitorNative,
@@ -40,8 +42,14 @@ import {
   pinNativeWidget,
   pushWidgetSnapshot,
   triggerLightHaptic,
+  updateNativeMarksBaseline,
 } from "./native-bridge.js";
 import { checkForAppUpdate } from "./app-update.js";
+import { isValidStudentTelemetry } from "./telemetry-filter.js";
+import {
+  normalizeTimetableBadges,
+  serializeTimetableBadges,
+} from "./timetable-badges.js";
 import {
   closeTopBackOverlay,
   popOrFallbackBackScreen,
@@ -52,6 +60,7 @@ const ProfileDetails = lazy(() => import("./screens/Profile.jsx"));
 const Calendar = lazy(() => import("./screens/Calendar.jsx"));
 const Simulator = lazy(() => import("./screens/Simulator.jsx"));
 const HostelLeave = lazy(() => import("./screens/HostelLeave.jsx"));
+const Biometric = lazy(() => import("./screens/Biometric.jsx"));
 const CgpaCalculator = lazy(() => import("./screens/CgpaCalculator.jsx"));
 const ShareTimetable = lazy(() => import("./screens/ShareTimetable.jsx"));
 const AttendanceMatrix = lazy(() => import("./screens/AttendanceMatrix.jsx"));
@@ -142,15 +151,21 @@ export default function App() {
   const showLoginGate = ready && !demoMode && (!data || authHold);
   const [timetableWidget, setTimetableWidget] = useState(() => {
     try {
-      return localStorage.getItem("vtopia_timetable_widget") || "attendance";
+      return normalizeTimetableBadges(
+        localStorage.getItem("vtopia_timetable_widget"),
+      );
     } catch {
-      return "attendance";
+      return ["attendance"];
     }
   });
   const handleWidgetChange = (widget) => {
-    setTimetableWidget(widget);
+    const normalized = normalizeTimetableBadges(widget);
+    setTimetableWidget(normalized);
     try {
-      localStorage.setItem("vtopia_timetable_widget", widget);
+      localStorage.setItem(
+        "vtopia_timetable_widget",
+        serializeTimetableBadges(normalized),
+      );
     } catch {}
   };
   const profilePages = [
@@ -164,6 +179,7 @@ export default function App() {
     "hostel-leave",
     "widget-customization",
     "theme-customization",
+    "background-sync",
     "details",
     "proctor",
   ];
@@ -242,8 +258,10 @@ export default function App() {
       "cgpa-calculator": { title: "CGPA Predictor" },
       "share-timetable": { title: "Friends’ Schedule" },
       "hostel-leave": { title: "Hostel leave" },
-      "widget-customization": { title: "Timetable widget" },
+      biometric: { title: "Biometric Info" },
+      "widget-customization": { title: "Home timetable display" },
       "theme-customization": { title: "Appearance & Theme" },
+      "background-sync": { title: "Background sync" },
       details: { title: "Student details" },
       proctor: { title: "Proctor information" },
     }[screen] || NAV.find((page) => page.id === screen);
@@ -375,7 +393,12 @@ export default function App() {
     if (!isNativeApp) return undefined;
     return initNativeBridge({
       onNavigate: (target) => {
-        if (target === "overview" || target === "exams") {
+        if (
+          target === "overview" ||
+          target === "exams" ||
+          target === "marks" ||
+          target === "attendance"
+        ) {
           setPendingTarget(target);
         }
       },
@@ -399,23 +422,43 @@ export default function App() {
     setPendingTarget(null);
   }, [pendingTarget, ready, showLoginGate]);
   useEffect(() => {
+    if (!ready || !isNativeApp) return undefined;
+    let active = true;
+    const applyPendingBackground = async () => {
+      const pending = await consumePendingBackgroundSync();
+      if (!active || !pending?.data) return;
+      const incoming = {
+        ...pending.data,
+        ...(pending.overview ? { overview: pending.overview } : {}),
+        ...(pending.calendar ? { calendar: pending.calendar } : {}),
+      };
+      await receiveData(incoming);
+    };
+    void applyPendingBackground();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void applyPendingBackground();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [ready, isNativeApp]);
+  useEffect(() => {
     if (!ready || !isNativeApp) return;
     void pushWidgetSnapshot(data, demoMode);
   }, [ready, isNativeApp, data, demoMode]);
   useEffect(() => {
     if (!ready || demoMode) return;
     const regNo = (
-      data?.overview?.profile?.registration ||
-      data?.student?.registration ||
-      ""
-    ).trim().toUpperCase();
-    const name = (
-      data?.overview?.profile?.name ||
-      data?.student?.name ||
-      regNo ||
-      ""
-    ).trim();
-    if (!name && !regNo) return;
+      data?.overview?.profile?.registration || ""
+    )
+      .trim()
+      .toUpperCase();
+    const name = (data?.overview?.profile?.name || "").trim();
+    if (!isValidStudentTelemetry(name, regNo)) return;
     try {
       const lastPing = sessionStorage.getItem("vtopia_tp");
       const lastReg = sessionStorage.getItem("vtopia_tr");
@@ -425,7 +468,7 @@ export default function App() {
         Date.now() - Number(lastPing) > 15 * 60 * 1000;
       if (shouldPing) {
         void pingTelemetry({
-          name: name || regNo || "Student",
+          name,
           regNo,
           isApp: Boolean(isNativeApp),
           version: nativeVersion?.versionName || "1.2.0",
@@ -572,6 +615,9 @@ export default function App() {
     dataRef.current = next;
     setData(next);
     setDemoMode(false);
+    if (isNativeApp) {
+      void updateNativeMarksBaseline(next.semester?.id, next.marks);
+    }
     try {
       await saveCache(next);
       setNotice("");
@@ -666,7 +712,12 @@ export default function App() {
   }
   async function forget() {
     try {
-      await Promise.all([clearCache(), clearLogin(), clearEvents()]);
+      await Promise.all([
+        clearCache(),
+        clearLogin(),
+        clearEvents(),
+        clearBackgroundCredentials(),
+      ]);
       dataRef.current = null;
       setAuthHold(false);
       setData(null);
@@ -759,8 +810,10 @@ export default function App() {
               "attendance-matrix",
               "cgpa-calculator",
               "hostel-leave",
+              "biometric",
               "widget-customization",
               "theme-customization",
+              "background-sync",
               "details",
               "proctor",
             ].includes(screen) ? (
@@ -879,7 +932,7 @@ export default function App() {
                 onClear={forget}
               />
             ) : null}
-            {["profile", "courses", "exams", "widget-customization", "theme-customization", "details", "proctor", "settings"].includes(screen) ? (
+            {["profile", "courses", "exams", "widget-customization", "theme-customization", "background-sync", "details", "proctor", "settings"].includes(screen) ? (
               <Suspense
                 fallback={<ScreenSkeleton cards={2} />}
               >
@@ -1086,6 +1139,15 @@ export default function App() {
               </>
             ) : null}
           </div>
+        ) : screen === "biometric" ? (
+          <Suspense fallback={<ScreenSkeleton cards={3} />}>
+            <Biometric
+              online={online}
+              token={sessionToken}
+              demoMode={demoMode}
+              onSession={setSessionToken}
+            />
+          </Suspense>
         ) : screen === "calendar" ? (
           <Suspense
             fallback={<ScreenSkeleton cards={3} />}
@@ -1157,6 +1219,7 @@ export default function App() {
               attendanceHistory={data.overview?.attendanceHistory}
               timetable={categoryData?.overview?.timetable}
               calendar={categoryData?.calendar}
+              onOpenBiometric={() => navigateTo("biometric")}
             />
           ) : (
             <div className="empty-inline">No attendance published.</div>
@@ -1180,6 +1243,7 @@ export default function App() {
         {data &&
         ![
           "calendar",
+          "biometric",
           "profile",
           "settings",
           "overview",
@@ -1212,7 +1276,8 @@ export default function App() {
             className={
               screen === id ||
               (profilePages.includes(screen) && id === "profile") ||
-              (screen === "calendar" && id === "overview")
+              (screen === "calendar" && id === "overview") ||
+              (screen === "biometric" && id === "attendance")
                 ? "active"
                 : ""
             }

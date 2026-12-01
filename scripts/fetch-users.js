@@ -15,6 +15,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  isOfficialRegNo,
+  isValidStudentTelemetry,
+} from "../src/telemetry-filter.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -107,7 +111,7 @@ function mergeUsers(existingList = [], incomingList = []) {
   const listToUse = (incomingList && incomingList.length > 0) ? incomingList : existingList;
   const map = new Map();
 
-  const isOfficialReg = (r) => /^[0-9]{2}[A-Z]{3}[0-9]{4}$/i.test(r || "");
+  const isOfficialReg = isOfficialRegNo;
 
   function findExistingKey(u) {
     const regKey = (u.regNo || "").trim().toUpperCase();
@@ -139,7 +143,7 @@ function mergeUsers(existingList = [], incomingList = []) {
   for (const u of listToUse) {
     const name = (u.name || "").trim();
     const regNo = (u.regNo || "").trim().toUpperCase();
-    if (!name && !regNo) continue;
+    if (!isValidStudentTelemetry(name, regNo)) continue;
 
     const matchedKey = findExistingKey(u);
 

@@ -60,6 +60,7 @@ test("step-by-step back navigation unwinds subsection stack then exits on overvi
 test("fallback hierarchy supports direct deep links like settings subpages and tabs", () => {
   assert.equal(FALLBACK_PARENT_SCREEN["widget-customization"], "settings");
   assert.equal(FALLBACK_PARENT_SCREEN["theme-customization"], "settings");
+  assert.equal(FALLBACK_PARENT_SCREEN["background-sync"], "settings");
   assert.equal(FALLBACK_PARENT_SCREEN["hostel-leave"], "settings");
   assert.equal(FALLBACK_PARENT_SCREEN["courses"], "marks");
   assert.equal(FALLBACK_PARENT_SCREEN["proctor"], "details");

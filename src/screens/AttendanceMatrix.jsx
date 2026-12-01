@@ -109,7 +109,7 @@ export default function AttendanceMatrix({ data }) {
             <div className="matrix-stats-numbers">
               <div className="matrix-stats-pct-line">
                 <strong className={`matrix-big-pct tier-${summary.tier}`}>
-                  {fmtPct(summary.percent)}
+                  {fmtPct(summary.percent ?? 0)}
                 </strong>
                 <span className={`matrix-margin-val tier-${summary.tier}`}>
                   {summary.marginLabel}
@@ -184,7 +184,7 @@ export default function AttendanceMatrix({ data }) {
                         <span className="matrix-cell-now">Now</span>
                       ) : null}
                       <span className="matrix-cell-pct">
-                        {fmtPct(cell.percent)}
+                        {fmtPct(cell.percent ?? 0)}
                       </span>
                       <span className="matrix-cell-margin">
                         {cell.marginLabel}
@@ -215,7 +215,7 @@ export default function AttendanceMatrix({ data }) {
             </div>
             <div className="matrix-detail-main">
               <strong className={`tier-${selectedProjection.tier}`}>
-                {fmtPct(selectedProjection.percent)}
+                {fmtPct(selectedProjection.percent ?? 0)}
               </strong>
               <span>
                 {selectedProjection.attended} / {selectedProjection.total} classes

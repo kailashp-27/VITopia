@@ -75,6 +75,40 @@ test("attendance columns can be reordered, with the percentage recomputed", () =
     code: "PARSE_ERROR",
   });
   assert.deepEqual(parseAttendance("<p>No data found</p>"), []);
+  assert.deepEqual(parseAttendance("<p>Attendance details not available</p>"), []);
+  const zeroClasses = parseAttendance(
+    '<table id="getStudentDetails"><tr><th>Course Code</th><th>Course Title</th><th>Attended Classes</th><th>Total Classes</th></tr><tr><td>BCSE202L</td><td>Data Structures</td><td>0</td><td>0</td></tr></table>',
+  );
+  assert.equal(zeroClasses[0].attended, 0);
+  assert.equal(zeroClasses[0].total, 0);
+  assert.equal(zeroClasses[0].percent, 0);
+  const redesigned = parseAttendance(`
+    <table id="AttendanceDetailDataTable">
+      <tr><th>Sl.No.</th><th>Class Group</th><th>Course Detail</th><th>Class Detail</th><th>Faculty Detail</th><th>Attended Classes/Days</th><th>Total Classes</th><th>Attendance Percentage</th></tr>
+      <tr><td>1</td><td>General (Semester)</td><td>BCSE204L - Design and Analysis of Algorithms - Theory Only</td><td>CH2026270100860 - A1+TA1 - AB3-604</td><td>FACULTY - SCOPE</td><td>32</td><td>41</td><td>79%</td></tr>
+      <tr><td>2</td><td>General (Semester)</td><td>BCSE305L - Embedded Systems - Theory Only</td><td>CH2026270502797 - C1+TC1 - AB3-605</td><td>FACULTY - SENSE</td><td>-</td><td>-</td><td>-</td></tr>
+    </table>
+  `);
+  assert.deepEqual(redesigned, [
+    {
+      code: "BCSE204L",
+      title: "Design and Analysis of Algorithms",
+      type: "Theory Only",
+      slot: "A1+TA1",
+      attended: 32,
+      total: 41,
+      percent: 78,
+    },
+    {
+      code: "BCSE305L",
+      title: "Embedded Systems",
+      type: "Theory Only",
+      slot: "C1+TC1",
+      attended: 0,
+      total: 0,
+      percent: 0,
+    },
+  ]);
 });
 test("nested marks keep missing scores distinct from a real zero", () => {
   const result = parseMarks(

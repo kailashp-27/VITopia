@@ -99,3 +99,37 @@ test("admin API records pings, tracks regNo and login count, and exports full ro
   assert.equal(clearRes.statusCode, 200);
   assert.equal(clearRes.body.count, 0);
 });
+
+test("admin API ignores numeric IDs, raw usernames, and invalid registration numbers", async () => {
+  const store = new Map();
+  const handler = createAdminHandler(store);
+
+  const rejectedPayloads = [
+    { action: "ping", name: "8148846124", regNo: "8148846124" },
+    { action: "ping", name: "KAILASH1382", regNo: "KAILASH1382" },
+    { action: "ping", name: "Student", regNo: "24BRS1382" },
+    { action: "ping", name: "24BRS1382", regNo: "24BRS1382" },
+    { action: "ping", name: "Old Student", regNo: "19BCE1001" },
+  ];
+
+  for (const payload of rejectedPayloads) {
+    const res = response();
+    await handler(req(payload), res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.ok, false);
+    assert.equal(res.body.ignored, true);
+  }
+
+  const validRes = response();
+  await handler(
+    req({ action: "ping", name: "DIVYESH SADHASIVAM", regNo: "25BAI1252" }),
+    validRes,
+  );
+  assert.equal(validRes.body.ok, true);
+
+  const listRes = response();
+  await handler(req({ action: "list", pin: ADMIN_PIN }), listRes);
+  assert.equal(listRes.body.total, 1);
+  assert.equal(listRes.body.users[0].regNo, "25BAI1252");
+  assert.equal(listRes.body.users[0].name, "DIVYESH SADHASIVAM");
+});

@@ -9,6 +9,8 @@ export const TOP_LEVEL_TABS = [
 export const FALLBACK_PARENT_SCREEN = {
   "widget-customization": "settings",
   "theme-customization": "settings",
+  "background-sync": "settings",
+  biometric: "attendance",
   settings: "profile",
   courses: "marks",
   exams: "profile",

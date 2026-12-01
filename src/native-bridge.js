@@ -46,6 +46,125 @@ export async function pinNativeWidget(kind) {
   return VtopiaWidget.pinWidget({ kind });
 }
 
+export async function requestSyncNotificationPermission() {
+  if (!isCapacitorNative()) return;
+  try {
+    await VtopiaWidget.requestNotificationPermission();
+  } catch {}
+}
+
+export async function showSyncNotification({
+  title = "Syncing VTOP",
+  message = "",
+  progress = 0,
+  max = 100,
+  indeterminate = false,
+  ongoing = true,
+  done = false,
+} = {}) {
+  if (!isCapacitorNative() || !message) return;
+  try {
+    await VtopiaWidget.showSyncNotification({
+      title,
+      message,
+      progress,
+      max,
+      indeterminate,
+      ongoing,
+      done,
+    });
+  } catch {}
+}
+
+export async function cancelSyncNotification() {
+  if (!isCapacitorNative()) return;
+  try {
+    await VtopiaWidget.cancelSyncNotification();
+  } catch {}
+}
+
+export async function saveBackgroundCredentials({
+  username,
+  password,
+  semesterId = "",
+  apiBase = "",
+} = {}) {
+  if (!isCapacitorNative() || !username || !password) return false;
+  try {
+    const res = await VtopiaWidget.saveBackgroundCredentials({
+      username,
+      password,
+      semesterId,
+      apiBase,
+    });
+    return Boolean(res?.saved);
+  } catch {
+    return false;
+  }
+}
+
+export async function clearBackgroundCredentials() {
+  if (!isCapacitorNative()) return;
+  try {
+    await VtopiaWidget.clearBackgroundCredentials();
+  } catch {}
+}
+
+export async function configureBackgroundSync({
+  enabled = false,
+  intervalHours = 12,
+} = {}) {
+  if (!isCapacitorNative()) return null;
+  try {
+    return await VtopiaWidget.configureBackgroundSync({
+      enabled: Boolean(enabled),
+      intervalHours: intervalHours === 24 ? 24 : 12,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function getBackgroundSyncStatus() {
+  if (!isCapacitorNative()) return null;
+  try {
+    return await VtopiaWidget.getBackgroundSyncStatus();
+  } catch {
+    return null;
+  }
+}
+
+export async function triggerBackgroundSyncNow() {
+  if (!isCapacitorNative()) return false;
+  try {
+    const res = await VtopiaWidget.triggerBackgroundSyncNow();
+    return Boolean(res?.queued);
+  } catch {
+    return false;
+  }
+}
+
+export async function updateNativeMarksBaseline(semesterId, marks) {
+  if (!isCapacitorNative() || !semesterId || !Array.isArray(marks)) return;
+  try {
+    await VtopiaWidget.updateMarksBaseline({
+      semesterId,
+      marksJson: JSON.stringify(marks),
+    });
+  } catch {}
+}
+
+export async function consumePendingBackgroundSync() {
+  if (!isCapacitorNative()) return null;
+  try {
+    const res = await VtopiaWidget.consumePendingBackgroundSync();
+    if (!res?.payload || typeof res.payload !== "string") return null;
+    return JSON.parse(res.payload);
+  } catch {
+    return null;
+  }
+}
+
 const HAPTICS_STORAGE_KEY = "vtopia_haptics_enabled";
 
 export function isHapticsEnabled() {

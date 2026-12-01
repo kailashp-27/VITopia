@@ -227,13 +227,13 @@ export default function Simulator({ data }) {
           <span className="simulation-overall-label">Overall attendance</span>
           <div className="simulation-overall-values">
             <span className="simulation-overall-before">
-              {percent(result.before.percent)}
+              {percent(result.before.percent ?? (data?.attendance?.length ? 0 : null))}
             </span>
             <span className="simulation-overall-arrow" aria-hidden="true">
               →
             </span>
             <strong className={`simulation-overall-after tier-${afterTier}`}>
-              {percent(result.after.percent)}
+              {percent(result.after.percent ?? (data?.attendance?.length ? 0 : null))}
             </strong>
           </div>
         </div>

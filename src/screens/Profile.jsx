@@ -1,12 +1,14 @@
 import { groupCourses, groupExams } from "../profile-groups.js";
 import {
   Award,
+  Bell,
   BookOpen,
   Briefcase,
   Building2,
   Calendar,
   Check,
   ChevronDown,
+  Clock3,
   Coffee,
   Copy,
   ExternalLink,
@@ -21,6 +23,8 @@ import {
   Moon,
   Palette,
   Phone,
+  RefreshCw,
+  ShieldCheck,
   Sparkles,
   Sun,
   User,
@@ -35,10 +39,22 @@ import { demo } from "../demo.js";
 import { THEMES, applyTheme, getSavedThemeId } from "../theme.js";
 import { useBackOverlay } from "../hooks/useBackOverlay.js";
 import {
-  triggerLightHaptic,
+  configureBackgroundSync,
+  getBackgroundSyncStatus,
+  isCapacitorNative,
   isHapticsEnabled,
+  requestSyncNotificationPermission,
+  saveBackgroundCredentials,
   setHapticsEnabled,
+  triggerBackgroundSyncNow,
+  triggerLightHaptic,
 } from "../native-bridge.js";
+import { readLogin } from "../credentials.js";
+import { getApiBase } from "../api-client.js";
+import {
+  getTimetableBadgeLayout,
+  toggleTimetableBadge,
+} from "../timetable-badges.js";
 
 function inferBranchFromReg(reg) {
   if (typeof reg !== "string" || !reg) return "";
@@ -80,20 +96,29 @@ function inferYearFromReg(reg) {
   return "";
 }
 
-function renderPreviewWidget(widgetType) {
+function renderPreviewWidget(widgetType, compact = false) {
+  const cls = compact ? "class-meta-chip" : "class-widget";
   if (widgetType === "attendance") {
-    return <span className="class-widget attendance-widget good">85.0%</span>;
+    return (
+      <span className={`${cls} attendance-widget good`} key="attendance">
+        85.0%
+      </span>
+    );
   }
   if (widgetType === "venue") {
     return (
-      <span className="class-widget venue-widget">
+      <span className={`${cls} venue-widget`} key="venue">
         <MapPin size={11} />
         <span>AB1-313</span>
       </span>
     );
   }
   if (widgetType === "slot") {
-    return <span className="class-widget slot-widget">A1</span>;
+    return (
+      <span className={`${cls} slot-widget`} key="slot">
+        A1
+      </span>
+    );
   }
   return null;
 }
@@ -124,8 +149,8 @@ const WIDGET_OPTIONS = [
   },
   {
     id: "none",
-    label: "None",
-    description: "Hide the right-side widget column",
+    label: "Hide all",
+    description: "Show only time and course name",
     sample: <span className="class-widget none-widget">—</span>,
   },
 ];
@@ -249,6 +274,121 @@ export default function ProfileDetails({
   const [hapticsEnabled, setHapticsEnabledState] = useState(() =>
     isHapticsEnabled(),
   );
+  const isNative = isCapacitorNative();
+  const [bgSync, setBgSync] = useState({
+    enabled: false,
+    intervalHours: 12,
+    hasCredentials: false,
+    lastRunAt: 0,
+    lastSuccessAt: 0,
+    lastStatus: "",
+    lastError: "",
+  });
+  const [bgBusy, setBgBusy] = useState(false);
+  const [bgMessage, setBgMessage] = useState("");
+
+  useEffect(() => {
+    if (page !== "background-sync" || !isNative) return;
+    let active = true;
+    const refreshStatus = async () => {
+      const status = await getBackgroundSyncStatus();
+      if (active && status) setBgSync(status);
+    };
+    void refreshStatus();
+    const timer = setInterval(() => void refreshStatus(), 4000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [page, isNative]);
+
+  const handleToggleBackgroundSync = async (nextEnabled) => {
+    void triggerLightHaptic();
+    setBgMessage("");
+    if (!isNative) {
+      setBgSync((prev) => ({ ...prev, enabled: nextEnabled }));
+      return;
+    }
+    setBgBusy(true);
+    try {
+      if (nextEnabled) {
+        await requestSyncNotificationPermission();
+        if (!bgSync.hasCredentials) {
+          const login = await readLogin().catch(() => null);
+          if (login?.username && login?.password) {
+            await saveBackgroundCredentials({
+              username: login.username,
+              password: login.password,
+              semesterId: data?.semester?.id || "",
+              apiBase: getApiBase() || "https://vtopia-chennai.vercel.app",
+            });
+          } else {
+            setBgMessage("Save your VTOP login in Profile first so background sync can sign in.");
+            setBgBusy(false);
+            return;
+          }
+        }
+      }
+      const next = await configureBackgroundSync({
+        enabled: nextEnabled,
+        intervalHours: bgSync.intervalHours,
+      });
+      if (next) setBgSync(next);
+    } finally {
+      setBgBusy(false);
+    }
+  };
+
+  const handleIntervalChange = async (hours) => {
+    if (hours === bgSync.intervalHours) return;
+    void triggerLightHaptic();
+    setBgMessage("");
+    if (!isNative) {
+      setBgSync((prev) => ({ ...prev, intervalHours: hours }));
+      return;
+    }
+    setBgBusy(true);
+    try {
+      const next = await configureBackgroundSync({
+        enabled: bgSync.enabled,
+        intervalHours: hours,
+      });
+      if (next) setBgSync(next);
+    } finally {
+      setBgBusy(false);
+    }
+  };
+
+  const handleRunBackgroundSyncNow = async () => {
+    if (!isNative || bgBusy) return;
+    void triggerLightHaptic();
+    setBgBusy(true);
+    setBgMessage("");
+    try {
+      await requestSyncNotificationPermission();
+      if (!bgSync.hasCredentials) {
+        const login = await readLogin().catch(() => null);
+        if (login?.username && login?.password) {
+          await saveBackgroundCredentials({
+            username: login.username,
+            password: login.password,
+            semesterId: data?.semester?.id || "",
+            apiBase: getApiBase() || "https://vtopia-chennai.vercel.app",
+          });
+        }
+      }
+      const queued = await triggerBackgroundSyncNow();
+      setBgMessage(
+        queued
+          ? "Background sync queued — you'll get an alert if new marks are found."
+          : "Save your VTOP login in Profile before running background sync.",
+      );
+      const status = await getBackgroundSyncStatus();
+      if (status) setBgSync(status);
+    } finally {
+      setBgBusy(false);
+    }
+  };
 
   const handleToggleHaptics = (enabled) => {
     setHapticsEnabled(enabled);
@@ -567,7 +707,7 @@ export default function ProfileDetails({
               type="button"
               onClick={() => onNavigate("widget-customization")}
             >
-              Timetable widget <span aria-hidden="true">›</span>
+              Home timetable display <span aria-hidden="true">›</span>
             </button>
             <button
               type="button"
@@ -580,6 +720,12 @@ export default function ProfileDetails({
               onClick={() => onNavigate("hostel-leave")}
             >
               Hostel leave <span aria-hidden="true">›</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate("background-sync")}
+            >
+              Background sync <span aria-hidden="true">›</span>
             </button>
           </nav>
 
@@ -611,60 +757,186 @@ export default function ProfileDetails({
           />
         </section>
       ) : null}
-      {page === "widget-customization" ? (
-        <section
-          className="widget-customization-screen"
-          aria-label="Widget customization"
-        >
-          <div className="widget-preview-card">
-            <span className="widget-preview-title">Live Preview</span>
-            <article className="daily-class preview-daily-class">
-              <div className="class-time">
-                <time>08:00</time>
-                <small>08:50</small>
-              </div>
-              <div className="class-info">
-                <h3>Software Engineering</h3>
-              </div>
-              <div className="class-right">
-                {renderPreviewWidget(timetableWidget)}
-              </div>
-            </article>
-          </div>
-          <div
-            className="widget-options-list"
-            role="radiogroup"
-            aria-label="Timetable right-side widget options"
+      {page === "widget-customization" ? (() => {
+        const previewLayout = getTimetableBadgeLayout(timetableWidget);
+        return (
+          <section
+            className="widget-customization-screen"
+            aria-label="Home timetable display customization"
           >
-            {WIDGET_OPTIONS.map((opt) => {
-              const selected = timetableWidget === opt.id;
-              return (
+            <div className="widget-preview-card">
+              <div className="widget-preview-head">
+                <span className="widget-preview-title">Live Preview</span>
+                <span className="widget-preview-mode">
+                  {previewLayout.count === 0
+                    ? "Minimal"
+                    : `${previewLayout.count} selected`}
+                </span>
+              </div>
+              <article
+                className={`daily-class preview-daily-class layout-${previewLayout.count}`}
+              >
+                <div className="class-time">
+                  <time>08:00</time>
+                  <small>08:50</small>
+                </div>
+                <div className="class-info">
+                  <h3>Software Engineering</h3>
+                  {previewLayout.sub.length ? (
+                    <div className="class-meta-strip">
+                      {previewLayout.sub.map((id) =>
+                        renderPreviewWidget(id, true),
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+                {previewLayout.right ? (
+                  <div className="class-right">
+                    {renderPreviewWidget(previewLayout.right)}
+                  </div>
+                ) : null}
+              </article>
+            </div>
+            <div
+              className="widget-options-list"
+              role="group"
+              aria-label="Timetable card details"
+            >
+              {WIDGET_OPTIONS.map((opt) => {
+                const isNone = opt.id === "none";
+                const selected = isNone
+                  ? previewLayout.count === 0
+                  : previewLayout.active.includes(opt.id);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role={isNone ? "radio" : "checkbox"}
+                    aria-checked={selected}
+                    className={`widget-option-item ${
+                      selected ? "selected" : ""
+                    }`}
+                    onClick={() => {
+                      void triggerLightHaptic();
+                      onWidgetChange?.(
+                        toggleTimetableBadge(timetableWidget, opt.id),
+                      );
+                    }}
+                  >
+                    <div
+                      className={
+                        isNone ? "widget-option-radio" : "widget-option-check"
+                      }
+                    >
+                      {isNone ? (
+                        <span className="radio-indicator" />
+                      ) : selected ? (
+                        <Check size={12} strokeWidth={3} />
+                      ) : null}
+                    </div>
+                    <div className="widget-option-details">
+                      <strong>{opt.label}</strong>
+                      <span>{opt.description}</span>
+                    </div>
+                    <div className="widget-option-badge">{opt.sample}</div>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="footnote">
+              Select one or multiple details to display on each class in
+              Today’s Timetable on the Home screen. The layout adapts
+              automatically.
+            </p>
+          </section>
+        );
+      })() : null}
+      {page === "background-sync" ? (
+        <section
+          className="bg-sync-screen"
+          aria-label="Android Background Sync settings"
+        >
+          <div className="settings-toggle-row">
+            <div className="settings-toggle-info">
+              <strong>Automatic background sync</strong>
+              <span>Checks attendance &amp; newly published marks in the background</span>
+            </div>
+            <label className="settings-switch">
+              <input
+                type="checkbox"
+                aria-label="Enable automatic background sync"
+                checked={bgSync.enabled}
+                disabled={bgBusy}
+                onChange={(e) => void handleToggleBackgroundSync(e.target.checked)}
+              />
+              <span className="settings-slider" />
+            </label>
+          </div>
+
+          <div className="bg-sync-card">
+            <div className="bg-sync-card-head">
+              <Clock3 size={15} aria-hidden="true" />
+              <strong>Sync frequency</strong>
+            </div>
+            <div className="calendar-category-bar bg-sync-interval-bar" role="radiogroup" aria-label="Sync interval">
+              {[12, 24].map((hours) => (
                 <button
-                  key={opt.id}
+                  key={hours}
                   type="button"
                   role="radio"
-                  aria-checked={selected}
-                  className={`widget-option-item ${
-                    selected ? "selected" : ""
-                  }`}
-                  onClick={() => onWidgetChange && onWidgetChange(opt.id)}
+                  aria-checked={bgSync.intervalHours === hours}
+                  className={`calendar-category-pill ${bgSync.intervalHours === hours ? "active" : ""}`}
+                  disabled={bgBusy}
+                  onClick={() => void handleIntervalChange(hours)}
                 >
-                  <div className="widget-option-radio">
-                    <span className="radio-indicator" />
-                  </div>
-                  <div className="widget-option-details">
-                    <strong>{opt.label}</strong>
-                    <span>{opt.description}</span>
-                  </div>
-                  <div className="widget-option-badge">{opt.sample}</div>
+                  Every {hours} hours
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
-          <p className="footnote">
-            The selected option appears in the right-side frame of each class in
-            Today’s Timetable on the Home screen.
-          </p>
+
+          <div className="bg-sync-card">
+            <div className="bg-sync-meta-row">
+              <ShieldCheck size={15} aria-hidden="true" />
+              <div>
+                <strong>Saved login</strong>
+                <span>
+                  {!isNative
+                    ? "Managed in Android APK Keystore"
+                    : bgSync.hasCredentials
+                      ? "Encrypted on this device"
+                      : "Not saved yet — enable Remember login in Profile"}
+                </span>
+              </div>
+            </div>
+            <div className="bg-sync-meta-row">
+              <Bell size={15} aria-hidden="true" />
+              <div>
+                <strong>Marks notifications</strong>
+                <span>
+                  {bgSync.lastSuccessAt
+                    ? `Last synced ${new Date(bgSync.lastSuccessAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}${bgSync.lastStatus ? ` · ${bgSync.lastStatus}` : ""}`
+                    : bgSync.lastError || "Alerts you with \"New marks published:\" when scores arrive"}
+                </span>
+              </div>
+            </div>
+            {bgMessage ? <p className="bg-sync-feedback">{bgMessage}</p> : null}
+            {isNative ? (
+              <button
+                type="button"
+                className="button secondary full-width"
+                disabled={bgBusy}
+                onClick={() => void handleRunBackgroundSyncNow()}
+              >
+                <RefreshCw size={15} className={bgBusy ? "spinning" : ""} />
+                <span>{bgBusy ? "Scheduling…" : "Run background sync now"}</span>
+              </button>
+            ) : (
+              <p className="footnote">
+                Periodic background sync &amp; marks push alerts run in the installed Android APK via WorkManager.
+              </p>
+            )}
+          </div>
         </section>
       ) : null}
       {page === "details" ? (

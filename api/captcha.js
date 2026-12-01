@@ -8,8 +8,17 @@ export default async function handler(req, res) {
     rateLimit(req, "captcha", res);
     // Validate configuration before creating an upstream session.
     sealSession({});
-    const client = new VtopClient();
-    const image = await client.captcha();
+    let client, image;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      client = new VtopClient();
+      try {
+        image = await client.captcha();
+        break;
+      } catch (err) {
+        if (err?.code !== "GOOGLE_VERIFICATION_REQUIRED" || attempt === 2)
+          throw err;
+      }
+    }
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify({

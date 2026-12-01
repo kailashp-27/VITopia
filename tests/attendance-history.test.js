@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   parseAttendanceDetails,
   parseODDetails,
+  parseODReferences,
+  parseStudentOdDetails,
+  matchOdReason,
 } from "../lib/overview-parsers.js";
 import { fetchOverview } from "../lib/overview.js";
 import {
@@ -91,6 +94,105 @@ test("fetchOverview populates attendanceHistory.byCourse alongside OD totals", a
   assert.equal(result.attendanceHistory.byCourse["BCSE302P::L3+L4"].records.length, 1);
   assert.equal(result.attendanceHistory.byCourse["BCSE302P::L3+L4"].records[0].kind, "od");
   assert.equal(result.ods.hours, 2);
+});
+
+test("parseODReferences and parseAttendanceDetails support redesigned VTOP callStudentAttendanceDetailDisplay markup", async () => {
+  const attendanceHtml = `<table id="AttendanceDetailDataTable">
+    <tr><th>Sl.No.</th><th>Course Detail</th><th>Class Detail</th><th>Attendance Detail</th></tr>
+    <tr>
+      <td>1</td>
+      <td>BCSE204L - Design and Analysis of Algorithms - Theory Only</td>
+      <td>CH2026270100860 - A1+TA1 - AB3-604</td>
+      <td><a onclick="javascript: callStudentAttendanceDetailDisplay('CH20262701','24BRS0000','CH_BCSE204L_00100','TH');">View</a></td>
+    </tr>
+  </table>`;
+  const refs = parseODReferences(attendanceHtml);
+  assert.deepEqual(refs, [
+    {
+      mode: "display",
+      semesterSubId: "CH20262701",
+      registerNumber: "24BRS0000",
+      courseId: "CH_BCSE204L_00100",
+      courseType: "TH",
+      slot: "A1+TA1",
+      code: "BCSE204L",
+    },
+  ]);
+
+  const detailHtml = `
+    <table id="StudentCourseDetailDataTable">
+      <tr><th>Course Detail</th><th>Attendance Status</th></tr>
+      <tr><td>BCSE204L - DAA</td><td>Present : 1 Absent : 0 On Duty : 1</td></tr>
+    </table>
+    <table id="StudentAttendanceDetailDataTable">
+      <tr><th>Sl.No.</th><th>Date</th><th>Slot</th><th>Day / Time</th><th>Status</th></tr>
+      <tr><td>1</td><td>02-11-2026</td><td>A1</td><td>MON / 08:00-08:50</td><td>Present</td></tr>
+      <tr><td>2</td><td>04-11-2026</td><td>TA1</td><td>WED / 09:00-09:50</td><td>On Duty</td></tr>
+    </table>`;
+  const detail = parseAttendanceDetails(detailHtml);
+  assert.equal(detail.entries, 1);
+  assert.equal(detail.recorded, 2);
+  assert.equal(detail.hours, 1);
+  assert.equal(detail.records[1].kind, "od");
+});
+
+test("parseStudentOdDetails and matchOdReason attach OD event remarks and categories by date and timing", async () => {
+  const odListHtml = `<table id="example1">
+    <thead><tr><th>Sl.No</th><th>Type</th><th>Reason</th><th>Basis</th><th>Date</th><th>Time</th><th>Remarks</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>On Duty</td><td>Other Cultural Fests</td><td>Hours in a Day</td><td>23-Oct-2026 to 23-Oct-2026</td><td>08:00 Hrs to 11:40 Hrs</td><td>AWS FRONTIER</td></tr>
+      <tr><td>2</td><td>On Duty</td><td>Tech Events</td><td>Full Day</td><td>08-Oct-2026 to 09-Oct-2026</td><td>-</td><td>TECHNO COMMITTEE</td></tr>
+    </tbody>
+  </table>`;
+  const parsed = parseStudentOdDetails(odListHtml);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].remarks, "AWS FRONTIER");
+  assert.equal(parsed[0].reason, "Other Cultural Fests");
+
+  assert.deepEqual(
+    matchOdReason({ date: "23-10-2026", timing: "FRI / 09:50-10:40" }, parsed),
+    { remarks: "AWS FRONTIER", reason: "Other Cultural Fests" },
+  );
+  assert.deepEqual(
+    matchOdReason({ date: "08-10-2026", timing: "THU / 08:00-08:50" }, parsed),
+    { remarks: "TECHNO COMMITTEE", reason: "Tech Events" },
+  );
+  assert.equal(
+    matchOdReason({ date: "01-01-2026", timing: "08:00-08:50" }, parsed),
+    null,
+  );
+  assert.deepEqual(
+    matchOdReason({ date: "Fri, 23-10-2026", timing: "09:50-10:40" }, parsed),
+    { remarks: "AWS FRONTIER", reason: "Other Cultural Fests" },
+  );
+
+  const eventOnlyHtml = `<table><tr><th>Date</th><th>Event</th></tr><tr><td>24-Oct-2026</td><td>Hackathon</td></tr></table>`;
+  const eventParsed = parseStudentOdDetails(eventOnlyHtml);
+  assert.equal(eventParsed.length, 1);
+  assert.equal(eventParsed[0].remarks, "Hackathon");
+
+  const noRecordsHtml = `<table><thead><tr><th>Date</th><th>Status</th></tr></thead><tbody><tr><td colspan="2">No Record(s) Found</td></tr></tbody></table>`;
+  assert.equal(parseAttendanceDetails(noRecordsHtml).recorded, 0);
+
+  const client = {
+    authenticated: async (path) => {
+      if (path === "processViewStudentAttendance") {
+        return `<table><tr><td>BCSE204L</td><td><a onclick="callStudentAttendanceDetailDisplay('CH20262701','24BRS0000','C1','TH')">View</a></td></tr></table>`;
+      }
+      if (path === "searchStudentOdDetails") return odListHtml;
+      if (path === "processViewAttendanceDetail") {
+        return `<table id="StudentAttendanceDetailDataTable">
+          <tr><th>Date</th><th>Slot</th><th>Day / Time</th><th>Status</th></tr>
+          <tr><td>23-10-2026</td><td>TA1</td><td>FRI / 09:50-10:40</td><td>On Duty</td></tr>
+        </table>`;
+      }
+      return "";
+    },
+  };
+  const overview = await fetchOverview(client, "CH20262701");
+  assert.equal(overview.ods.items.length, 1);
+  assert.equal(overview.ods.items[0].remarks, "AWS FRONTIER");
+  assert.equal(overview.ods.items[0].reason, "Other Cultural Fests");
 });
 
 test("findCourseHistory resolves exact, whitespace-normalized, and lab/theory embedded matches", () => {
