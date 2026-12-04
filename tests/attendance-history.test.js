@@ -453,3 +453,44 @@ test("parseAttendanceDetails handles exact VTOP 'Yet to post.' modal and two-tab
   assert.equal(posted.records[1].date, "02-12-2026");
   assert.equal(posted.records[1].slot, "TD1");
 });
+
+test("fetchOverview sends each course's own courseId across multiple batches without leaking batch-0 payload", async () => {
+  const courses = [
+    { code: "BCSE305L", id: "ID_305", slot: "C1+TC1", date: "04-12-2026", rowSlot: "C1" },
+    { code: "BCSE307L", id: "ID_307", slot: "B1+TB1", date: "03-12-2026", rowSlot: "B1" },
+    { code: "BCSE308L", id: "ID_308", slot: "A1+TA1", date: "02-12-2026", rowSlot: "A1" },
+    { code: "BCSE309L", id: "ID_309", slot: "D1+TD1", date: "03-12-2026", rowSlot: "D1" },
+    { code: "BMGT103L", id: "ID_103", slot: "E1+TE1", date: "01-12-2026", rowSlot: "E1" },
+  ];
+  const client = {
+    authenticated: async (path, payload) => {
+      if (path === "processViewStudentAttendance") {
+        return `<table id="AttendanceDetailDataTable">${courses
+          .map(
+            (c) => `<tr>
+              <td>${c.code} - Course - Theory Only</td>
+              <td>CH2026270500001 - ${c.slot} - AB3-101</td>
+              <td><a onclick="callStudentAttendanceDetailDisplay('CH20262701','24BRS1382','${c.id}','TH')">View</a></td>
+            </tr>`,
+          )
+          .join("")}</table>`;
+      }
+      if (path === "processViewAttendanceDetail") {
+        const match = courses.find((c) => c.id === payload.courseId);
+        return `<table>
+          <tr><th>Date</th><th>Slot</th><th>Day / Time</th><th>Status</th></tr>
+          <tr><td>${match.date}</td><td>${match.rowSlot}</td><td>FRI / 08:55-09:45</td><td>Present</td></tr>
+          ${match.code === "BCSE309L" ? `<tr><td>02-12-2026</td><td>TD1</td><td>WED / 10:45-11:35</td><td>Present</td></tr>` : ""}
+        </table>`;
+      }
+      return "";
+    },
+  };
+
+  const overview = await fetchOverview(client, "CH20262701");
+  assert.equal(overview.attendanceHistory.available, true);
+  assert.equal(overview.attendanceHistory.byCourse["BCSE305L::C1+TC1"].records[0].slot, "C1");
+  assert.equal(overview.attendanceHistory.byCourse["BCSE309L::D1+TD1"].records.length, 2);
+  assert.equal(overview.attendanceHistory.byCourse["BCSE309L::D1+TD1"].records[0].slot, "D1");
+  assert.equal(overview.attendanceHistory.byCourse["BMGT103L::E1+TE1"].records[0].slot, "E1");
+});
