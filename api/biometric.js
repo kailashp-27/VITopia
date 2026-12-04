@@ -3,7 +3,7 @@ import { sealSession, unsealSession } from "../lib/session.js";
 import { prepare, readBody, sendError } from "../lib/http.js";
 import { rateLimit } from "../lib/rate-limit.js";
 import { AppError } from "../lib/errors.js";
-import { fetchBiometricHistory } from "../lib/biometric.js";
+import { fetchBiometricHistory, fetchBiometricRange } from "../lib/biometric.js";
 
 export default async function handler(req, res) {
   try {
@@ -19,7 +19,13 @@ export default async function handler(req, res) {
       );
     }
     const client = new VtopClient(session);
-    const biometric = await fetchBiometricHistory(client, body?.date);
+    const searchMeta =
+      body?.searchMeta && typeof body.searchMeta === "object"
+        ? body.searchMeta
+        : null;
+    const biometric = Array.isArray(body?.dates)
+      ? await fetchBiometricRange(client, body.dates, searchMeta)
+      : await fetchBiometricHistory(client, body?.date, searchMeta);
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify({

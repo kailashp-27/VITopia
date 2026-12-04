@@ -122,10 +122,14 @@ test("encodeTimetableShare stays compact enough for QRCode generation with 35 cl
   }));
 
   const shareCode = encodeTimetableShare("Kailash P", "23BCE1042", fullClasses);
+  const qr = QRCode.create(shareCode, { errorCorrectionLevel: "L" });
+  assert.ok(shareCode.startsWith("vtopia:tt:3|"));
+  assert.ok(qr.version <= 18, `Expected compact QR version <= 18, got v${qr.version}`);
+
   const qrDataUrl = await QRCode.toDataURL(shareCode, {
     errorCorrectionLevel: "L",
-    width: 250,
-    margin: 2,
+    scale: 6,
+    margin: 4,
   });
   assert.ok(qrDataUrl.startsWith("data:image/png;base64,"));
 
@@ -136,4 +140,22 @@ test("encodeTimetableShare stays compact enough for QRCode generation with 35 cl
   assert.equal(decoded.name, "Kailash P");
   assert.equal(decoded.regNo, "23BCE1042");
   assert.equal(decoded.classes.length, 35);
+});
+
+test("decodeTimetableShare preserves legacy v2 JSON base64 share codes", () => {
+  const legacyPayload = {
+    v: 2,
+    n: "Legacy Friend",
+    r: "22BCE0101",
+    k: [["BCSE101L", "Structured Programming", "SJT-101"]],
+    s: [[0, 0, "MON", "08:00", "08:50", "A1", "Theory"]],
+  };
+  const b64 = Buffer.from(JSON.stringify(legacyPayload), "utf-8").toString("base64");
+  const decoded = decodeTimetableShare(`vtopia:tt:${b64}`);
+  assert.ok(decoded);
+  assert.equal(decoded.name, "Legacy Friend");
+  assert.equal(decoded.regNo, "22BCE0101");
+  assert.equal(decoded.classes.length, 1);
+  assert.equal(decoded.classes[0].code, "BCSE101L");
+  assert.equal(decoded.classes[0].venue, "SJT-101");
 });

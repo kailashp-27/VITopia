@@ -53,6 +53,22 @@ export function getClassForPeriod(classes = [], day, period) {
   );
 }
 
+function matchPeriodIndex(clock, isEnd = false) {
+  const target = toMin(clock);
+  if (!target) return -1;
+  return PERIODS.findIndex((p) =>
+    Math.abs((isEnd ? p.endMin : p.startMin) - target) <= 5,
+  );
+}
+
+const COMPACT_DAY_MAP = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+
+const sanitizeField = (val) =>
+  String(val || "")
+    .replace(/[\r\n|;~^]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
 export function encodeTimetableShare(name, regNoOrClasses = [], maybeClasses = []) {
   let regNo = "";
   let classes = [];
@@ -63,46 +79,40 @@ export function encodeTimetableShare(name, regNoOrClasses = [], maybeClasses = [
     classes = maybeClasses || [];
   }
 
-  // Deduplicate courses to keep payload super compact for QR codes
+  // Compact v3 format keeps dense 35-class timetables small for crisp QR codes
   const courseMap = new Map();
   const courses = [];
   const items = [];
   for (const c of classes) {
-    const code = c.code || "";
-    const title = (c.title || "").slice(0, 24);
-    const venue = c.venue || "";
+    const code = sanitizeField(c.code);
+    const title = sanitizeField(c.title).slice(0, 22);
+    const venue = sanitizeField(c.venue);
     const key = `${code}|${venue}`;
     let idx = courseMap.get(key);
     if (idx === undefined) {
       idx = courses.length;
       courseMap.set(key, idx);
-      courses.push([code, title, venue]);
+      courses.push(`${code}~${title}~${venue}`);
     }
-    items.push([
-      idx,
-      (c.day || "").toUpperCase().slice(0, 3),
-      c.start || "",
-      c.end || "",
-      c.slot || "",
-    ]);
+    const dayUpper = (c.day || "").toUpperCase().slice(0, 3);
+    const dayIdx = COMPACT_DAY_MAP.indexOf(dayUpper);
+    const pStart = matchPeriodIndex(c.start, false);
+    const pEnd = matchPeriodIndex(c.end, true);
+    const slot = sanitizeField(c.slot);
+    if (dayIdx >= 0 && pStart >= 0 && pEnd >= pStart) {
+      items.push(
+        `${idx.toString(36)}${dayIdx}${pStart.toString(36)}${pEnd.toString(36)}${slot ? `~${slot}` : ""}`,
+      );
+    } else {
+      items.push(
+        `${idx.toString(36)}^${dayUpper}~${sanitizeField(c.start)}~${sanitizeField(c.end)}${slot ? `~${slot}` : ""}`,
+      );
+    }
   }
 
-  const payload = {
-    v: 2,
-    n: (name || "Student").trim(),
-    r: (regNo || "").trim(),
-    k: courses,
-    s: items,
-  };
-
-  const json = JSON.stringify(payload);
-  let base64 = "";
-  if (typeof btoa !== "undefined") {
-    base64 = btoa(unescape(encodeURIComponent(json)));
-  } else {
-    base64 = Buffer.from(json).toString("base64");
-  }
-  return `vtopia:tt:${base64}`;
+  const header = `3|${sanitizeField(name || "Student").slice(0, 32)}|${sanitizeField(regNo).slice(0, 24)}`;
+  const body = `${header}|${courses.join(";")}|${items.join(";")}|!`;
+  return `vtopia:tt:${body}`;
 }
 
 function tryDecodeBase64Json(token) {
@@ -119,9 +129,68 @@ export function decodeTimetableShare(code) {
   if (!code || typeof code !== "string") return null;
   try {
     const trimmed = code.trim();
+
+    // Format v3 compact pipe-delimited payload (supports line-wrapped chat pastes)
+    const unwrappedV3 = trimmed.replace(/[\r\n]+\s*/g, "");
+    const v3Match =
+      /vtopia:tt:(3\|[^]*?)\|!/.exec(unwrappedV3) ||
+      trimmed.match(/vtopia:tt:(3\|[^\r\n]+)/);
+    if (v3Match) {
+      const parts = v3Match[1].split("|");
+      if (parts.length >= 5 && parts[0] === "3") {
+        const [, name, regNo, courseStr, itemStr] = parts;
+        const courses = (courseStr ? courseStr.split(";") : []).map((entry) =>
+          entry.split("~"),
+        );
+        const classes = (itemStr ? itemStr.split(";") : [])
+          .filter(Boolean)
+          .map((token) => {
+            if (token.includes("^")) {
+              const [idxStr, rest = ""] = token.split("^");
+              const idx = Number.parseInt(idxStr, 36);
+              const [courseCode = "", title = "", venue = ""] =
+                courses[idx] || [];
+              const [day = "", start = "", end = "", slot = ""] = rest.split("~");
+              return {
+                code: courseCode,
+                title: title || courseCode,
+                day: day.toUpperCase().slice(0, 3),
+                start,
+                end,
+                slot,
+                venue,
+                type: courseCode.endsWith("P") ? "Lab" : "Theory",
+              };
+            }
+            const [head = "", slot = ""] = token.split("~");
+            const pEnd = Number.parseInt(head.slice(-1), 36);
+            const pStart = Number.parseInt(head.slice(-2, -1), 36);
+            const dayIdx = Number(head.slice(-3, -2));
+            const idx = Number.parseInt(head.slice(0, -3), 36);
+            const [courseCode = "", title = "", venue = ""] =
+              courses[idx] || [];
+            return {
+              code: courseCode,
+              title: title || courseCode,
+              day: COMPACT_DAY_MAP[dayIdx] || "MON",
+              start: PERIODS[pStart]?.start || "",
+              end: PERIODS[pEnd]?.end || "",
+              slot,
+              venue,
+              type: courseCode.endsWith("P") ? "Lab" : "Theory",
+            };
+          });
+        return {
+          name: name || "Friend",
+          regNo: regNo || "",
+          classes,
+        };
+      }
+    }
+
     let data = null;
 
-    // 1. Extract contiguous vtopia:tt:<base64> token
+    // 1. Extract contiguous vtopia:tt:<base64> token (legacy v1 / v2)
     const directMatch = trimmed.match(/vtopia:tt:([A-Za-z0-9+/=_-]+)/i);
     if (directMatch) {
       try {

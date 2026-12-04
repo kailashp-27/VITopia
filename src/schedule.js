@@ -10,6 +10,18 @@ export function weekDates(date) {
   const monday = shiftDate(date, -index);
   return DAYS.map((day, i) => ({ day, date: shiftDate(monday, i) }));
 }
+export function formatClock12(clock) {
+  const raw = String(clock || "").trim();
+  const match = /^(\d{1,2}):(\d{2})$/.exec(raw);
+  if (!match) return raw;
+  const h24 = Number(match[1]);
+  const m = match[2];
+  if (!Number.isFinite(h24) || h24 < 0 || h24 > 23) return raw;
+  const period = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 || 12;
+  return `${h12}:${m} ${period}`;
+}
+
 export function scheduleForDate(timetable, calendar, date) {
   const academic = calendar?.days?.find((day) => day.date === date);
   const status = academicDayStatus(academic);

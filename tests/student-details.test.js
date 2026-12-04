@@ -7,6 +7,7 @@ import {
   parseExamSchedule,
   parseODReferences,
   parseStudentIdentity,
+  parseStudentCredentials,
   parseCGPA,
   parseCreditsAndCGPA,
 } from "../lib/overview-parsers.js";
@@ -514,4 +515,72 @@ test("overview fetches CGPA and earned credits from dashboard endpoint get/dashb
   assert.equal(result.profile?.creditsEarned, "89.0");
   assert.equal(result.cgpa, "8.94");
   assert.equal(result.creditsEarned, "89.0");
+});
+
+test("parseStudentCredentials extracts Account, Username, Default Credentials, and URL cleanly", async () => {
+  const html = `
+    <table>
+      <tr>
+        <th>Sl.No</th>
+        <th>Account</th>
+        <th>Username</th>
+        <th>Default Credentials</th>
+        <th>URL</th>
+      </tr>
+      <tr>
+        <td>1</td>
+        <td>Campus Wi-Fi</td>
+        <td>23BCE1042</td>
+        <td>Wifi#Secret1</td>
+        <td><a href="https://172.16.1.1:8090">Login</a></td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>VIT Student Email</td>
+        <td>aditya.sharma2023@vitstudent.ac.in</td>
+        <td>Mail@1234</td>
+        <td>mail.google.com</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>Hostel Portal</td>
+        <td>23BCE1042</td>
+        <td>Hostel@12</td>
+        <td>172.16.1.1:8090</td>
+      </tr>
+    </table>
+  `;
+  const parsed = parseStudentCredentials(html);
+  assert.equal(parsed.available, true);
+  assert.deepEqual(parsed.items, [
+    {
+      account: "Campus Wi-Fi",
+      username: "23BCE1042",
+      defaultCredential: "Wifi#Secret1",
+      url: "https://172.16.1.1:8090",
+    },
+    {
+      account: "VIT Student Email",
+      username: "aditya.sharma2023@vitstudent.ac.in",
+      defaultCredential: "Mail@1234",
+      url: "https://mail.google.com",
+    },
+    {
+      account: "Hostel Portal",
+      username: "23BCE1042",
+      defaultCredential: "Hostel@12",
+      url: "https://172.16.1.1:8090",
+    },
+  ]);
+
+  const client = {
+    authenticated: async (path) => {
+      if (path === "proctor/viewStudentCredentials") return html;
+      if (path === "processViewTimeTable") return "<table></table>";
+      return "";
+    },
+  };
+  const overview = await fetchOverview(client, "CURRENTSEM");
+  assert.equal(overview.credentials?.available, true);
+  assert.equal(overview.credentials?.items?.length, 3);
 });

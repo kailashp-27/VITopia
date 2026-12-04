@@ -70,11 +70,14 @@ export async function fetchCalendar(token, semesterId, signal) {
     throw apiError(result, "The academic calendar could not be fetched.");
   return result.calendar;
 }
-export async function fetchBiometric(token, date, signal) {
+export async function fetchBiometric(token, dateOrDates, signal, searchMeta = null) {
+  const payload = Array.isArray(dateOrDates)
+    ? { token, dates: dateOrDates, ...(searchMeta ? { searchMeta } : {}) }
+    : { token, date: dateOrDates, ...(searchMeta ? { searchMeta } : {}) };
   const response = await fetch(apiUrl("/api/biometric"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, date }),
+    body: JSON.stringify(payload),
     cache: "no-store",
     signal,
   });

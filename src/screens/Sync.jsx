@@ -82,8 +82,10 @@ export default function Sync({
         page === "hostel-leave" ||
         page === "widget-customization" ||
         page === "theme-customization" ||
+        page === "notes-todo" ||
         page === "details" ||
         page === "proctor" ||
+        page === "credentials" ||
         page === "cgpa-calculator" ||
         page === "attendance-matrix"
       }
@@ -137,7 +139,19 @@ export default function Sync({
             </div>
           ) : null}
 
-          <form onSubmit={settings ? (e) => e.preventDefault() : runSync}>
+          <form
+            onSubmit={(e) => {
+              if (!settings) {
+                void runSync(e);
+              } else {
+                void runSync(e, {
+                  forceLogin: true,
+                  oneTime: !remember,
+                  preserveSavedLogin: !remember,
+                });
+              }
+            }}
+          >
             {settings ? (
               saved && !editing ? (
                 <div className="saved-login">
@@ -210,25 +224,72 @@ export default function Sync({
                       </small>
                     </span>
                   </label>
-                  {remember ? (
-                    <button
-                      type="button"
-                      className="button secondary full-width"
-                      onClick={storeLogin}
-                      disabled={!username || !password || saving || busy}
-                    >
-                      {saving ? (
-                        <LoaderCircle className="spinning" size={14} />
-                      ) : (
-                        <LockKeyhole size={14} />
-                      )}
-                      Save login on this device
-                    </button>
-                  ) : null}
+                  <div className="manage-account-actions">
+                    {remember ? (
+                      <>
+                        <button
+                          type="button"
+                          className="button secondary full-width"
+                          onClick={storeLogin}
+                          disabled={!username || !password || saving || busy}
+                        >
+                          {saving ? (
+                            <LoaderCircle className="spinning" size={14} />
+                          ) : (
+                            <LockKeyhole size={14} />
+                          )}
+                          Save login on this device
+                        </button>
+                        <button
+                          type="submit"
+                          className="button primary full-width"
+                          disabled={!username || !password || busy || !online || !ready}
+                        >
+                          {busy ? (
+                            <>
+                              <LoaderCircle className="spinning" size={16} /> Syncing…
+                            </>
+                          ) : (
+                            <>
+                              <RefreshCw size={15} />
+                              {challenge ? "Verify & sync" : "Save & sync account"}
+                            </>
+                          )}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="submit"
+                        className="button primary full-width"
+                        disabled={!username || !password || busy || !online || !ready}
+                      >
+                        {busy ? (
+                          <>
+                            <LoaderCircle className="spinning" size={16} /> Syncing…
+                          </>
+                        ) : (
+                          <>
+                            <RefreshCw size={15} />
+                            {challenge ? "Verify & one-time sync" : "One-time Sync (don't save)"}
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {saved && editing ? (
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={busy}
+                        onClick={() => setEditing(false)}
+                      >
+                        Cancel
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               )
             ) : null}
-            {!settings && challenge && !busy ? (
+            {(editing || !saved || !settings) && challenge && !busy ? (
               <div className="verification-panel">
                 <div className="captcha-label">
                   <span>Verify to continue</span>
@@ -424,16 +485,6 @@ export default function Sync({
             <button className="text-button" type="button" onClick={onDemo}>
               View demo
             </button>
-            {data ? (
-              <button
-                className="text-button danger"
-                type="button"
-                onClick={onClear}
-              >
-                <Trash2 size={13} />
-                Clear device data
-              </button>
-            ) : null}
           </div>
         ) : null}
       </section>

@@ -29,6 +29,12 @@ import {
   FRIEND_COLORS,
 } from "../timetable-share.js";
 import { useBackOverlay } from "../hooks/useBackOverlay.js";
+import {
+  isCapacitorNative,
+  requestNativeCameraPermission,
+  saveNativeQrImage,
+  triggerLightHaptic,
+} from "../native-bridge.js";
 
 const DAY_SHORT = {
   MON: "Mo",
@@ -110,15 +116,19 @@ export default function ShareTimetable({
   const [addMode, setAddMode] = useState("camera"); // 'camera' | 'upload' | 'paste'
   const [pasteInput, setPasteInput] = useState("");
   const [copied, setCopied] = useState(false);
+  const [qrSaveNotice, setQrSaveNotice] = useState("");
+  const [qrDataUrl, setQrDataUrl] = useState("");
   const [statusAlert, setStatusAlert] = useState(null);
   const [selectedCell, setSelectedCell] = useState(null); // { day, period, friend }
 
-  // Canvas & Video refs
-  const qrCanvasRef = useRef(null);
+  // Video & Scan Canvas refs
   const videoRef = useRef(null);
   const scanCanvasRef = useRef(null);
   const streamRef = useRef(null);
   const animFrameRef = useRef(null);
+  const lastScanAtRef = useRef(0);
+  const scanningLockRef = useRef(false);
+  const cameraSessionRef = useRef(0);
   const [cameraActive, setCameraActive] = useState(false);
 
   // Generate compact share code for current logged-in student
@@ -129,30 +139,36 @@ export default function ShareTimetable({
     ? null
     : friends.find((f) => f.id === selectedFriendId) || friends[0] || null;
 
-  // Render QR Code in modal
+  // Render crisp QR Code in modal using exact integer module scaling
   useEffect(() => {
-    if (showQrModal && qrCanvasRef.current && myClasses.length > 0) {
-      QRCode.toCanvas(
-        qrCanvasRef.current,
-        shareCode,
-        {
-          width: 250,
-          margin: 2,
-          errorCorrectionLevel: "L",
-          color: {
-            dark: "#000000",
-            light: "#ffffff",
-          },
+    let active = true;
+    if (showQrModal && myClasses.length > 0) {
+      setQrSaveNotice("");
+      QRCode.toDataURL(shareCode, {
+        scale: 6,
+        margin: 4,
+        errorCorrectionLevel: "L",
+        color: {
+          dark: "#000000",
+          light: "#ffffff",
         },
-        (error) => {
-          if (error) console.error("QR Code generation error:", error);
-        },
-      );
+      })
+        .then((url) => {
+          if (active) setQrDataUrl(url);
+        })
+        .catch((error) => {
+          console.error("QR Code generation error:", error);
+        });
     }
+    return () => {
+      active = false;
+    };
   }, [showQrModal, shareCode, myClasses.length]);
 
   // Clean up camera stream
   const stopCamera = () => {
+    cameraSessionRef.current += 1;
+    scanningLockRef.current = false;
     if (animFrameRef.current) {
       cancelAnimationFrame(animFrameRef.current);
       animFrameRef.current = null;
@@ -160,6 +176,12 @@ export default function ShareTimetable({
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
+    }
+    if (videoRef.current) {
+      try {
+        videoRef.current.pause();
+        videoRef.current.srcObject = null;
+      } catch {}
     }
     setCameraActive(false);
   };
@@ -180,13 +202,50 @@ export default function ShareTimetable({
   useEffect(() => {
     if (!showAddModal || addMode !== "camera") {
       stopCamera();
+      return;
     }
+    const timer = setTimeout(() => {
+      void startCamera();
+    }, 100);
+    return () => clearTimeout(timer);
   }, [showAddModal, addMode]);
+
+  const decodeQrFromCanvas = async (canvas) => {
+    if (typeof window !== "undefined" && typeof window.BarcodeDetector === "function") {
+      try {
+        const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        const hits = await detector.detect(canvas);
+        const match = hits.find((h) => h?.rawValue);
+        if (match?.rawValue) return match.rawValue;
+      } catch {}
+    }
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const code = jsQR(imageData.data, imageData.width, imageData.height, {
+      inversionAttempts: "attemptBoth",
+    });
+    return code?.data || null;
+  };
 
   // Start Camera
   const startCamera = async () => {
+    const sessionId = ++cameraSessionRef.current;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
     setStatusAlert(null);
     try {
+      const granted = await requestNativeCameraPermission();
+      if (sessionId !== cameraSessionRef.current) return;
+      if (!granted) {
+        setStatusAlert({
+          type: "error",
+          text: "Camera permission was denied. Allow camera access in device settings or use Upload / Paste Code.",
+        });
+        return;
+      }
       if (!navigator?.mediaDevices?.getUserMedia) {
         setStatusAlert({
           type: "error",
@@ -194,22 +253,50 @@ export default function ShareTimetable({
         });
         return;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
-      });
+      let stream = null;
+      const attempts = [
+        {
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        },
+        { video: { facingMode: "environment" }, audio: false },
+        { video: true, audio: false },
+      ];
+      let lastErr = null;
+      for (const constraints of attempts) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (!stream) throw lastErr || new Error("Camera unavailable");
+      if (sessionId !== cameraSessionRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         videoRef.current.setAttribute("playsinline", "true");
+        videoRef.current.muted = true;
         await videoRef.current.play();
+        if (sessionId !== cameraSessionRef.current) return;
         setCameraActive(true);
+        lastScanAtRef.current = 0;
         requestScanFrame();
       }
     } catch (err) {
       console.error("Camera access error:", err);
+      if (sessionId !== cameraSessionRef.current) return;
       setStatusAlert({
         type: "error",
-        text: "Could not access camera. Please allow camera permissions or upload a QR image.",
+        text: "Could not start camera. Allow camera access or use Upload QR screenshot / Paste Code.",
       });
     }
   };
@@ -219,23 +306,45 @@ export default function ShareTimetable({
   };
 
   const scanVideoFrame = () => {
-    if (!videoRef.current || !scanCanvasRef.current) return;
     const video = videoRef.current;
-    if (video.readyState === video.HAVE_ENOUGH_DATA) {
-      const canvas = scanCanvasRef.current;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const code = jsQR(imageData.data, imageData.width, imageData.height, {
-        inversionAttempts: "dontInvert",
-      });
+    const canvas = scanCanvasRef.current;
+    if (!video || !canvas || !streamRef.current) return;
 
-      if (code && code.data) {
-        handleImportCode(code.data);
-        return;
-      }
+    const now = performance.now();
+    if (
+      video.readyState >= video.HAVE_CURRENT_DATA &&
+      video.videoWidth > 0 &&
+      video.videoHeight > 0 &&
+      !scanningLockRef.current &&
+      now - lastScanAtRef.current >= 130
+    ) {
+      lastScanAtRef.current = now;
+      scanningLockRef.current = true;
+      const maxDim = 720;
+      const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
+      const w = Math.max(1, Math.round(video.videoWidth * scale));
+      const h = Math.max(1, Math.round(video.videoHeight * scale));
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(video, 0, 0, w, h);
+
+      void decodeQrFromCanvas(canvas)
+        .then((decodedText) => {
+          if (decodedText) {
+            handleImportCode(decodedText);
+          } else if (streamRef.current) {
+            scanningLockRef.current = false;
+            requestScanFrame();
+          }
+        })
+        .catch(() => {
+          if (streamRef.current) {
+            scanningLockRef.current = false;
+            requestScanFrame();
+          }
+        });
+      return;
     }
     requestScanFrame();
   };
@@ -243,24 +352,99 @@ export default function ShareTimetable({
   // Image file upload
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+    setStatusAlert(null);
     const reader = new FileReader();
+    reader.onerror = () => {
+      setStatusAlert({
+        type: "error",
+        text: "Could not read the selected image file.",
+      });
+    };
     reader.onload = (event) => {
       const img = new Image();
-      img.onload = () => {
+      img.onerror = () => {
+        setStatusAlert({
+          type: "error",
+          text: "Unsupported image format. Try PNG or JPG.",
+        });
+      };
+      img.onload = async () => {
         const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d");
-        canvas.width = img.width;
-        canvas.height = img.height;
-        ctx.drawImage(img, 0, 0);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const code = jsQR(imageData.data, imageData.width, imageData.height);
-        if (code && code.data) {
-          handleImportCode(code.data);
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+        const tryDetect = async (w, h, sx = 0, sy = 0, sw = img.width, sh = img.height, sharpen = false) => {
+          canvas.width = w;
+          canvas.height = h;
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+          if (sharpen) {
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const d = imgData.data;
+            for (let idx = 0; idx < d.length; idx += 4) {
+              const lum = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
+              const bin = lum > 140 ? 255 : 0;
+              d[idx] = bin;
+              d[idx + 1] = bin;
+              d[idx + 2] = bin;
+            }
+            ctx.putImageData(imgData, 0, 0);
+          }
+          return decodeQrFromCanvas(canvas);
+        };
+
+        let found = null;
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        const maxSide = Math.max(iw, ih);
+
+        // 1. Scan full resolution first (no lossy shrinking on phone screenshots), then bounded passes
+        const fullScale = maxSide > 2200 ? 2200 / maxSide : 1;
+        found = await tryDetect(
+          Math.max(1, Math.round(iw * fullScale)),
+          Math.max(1, Math.round(ih * fullScale)),
+        );
+        if (!found) {
+          for (const cap of [1600, 1100, 800]) {
+            const scale = Math.min(1, cap / maxSide);
+            const w = Math.max(1, Math.round(iw * scale));
+            const h = Math.max(1, Math.round(ih * scale));
+            found = await tryDetect(w, h);
+            if (found) break;
+          }
+        }
+        // 2. Try modal/center crops (for full phone screenshots with dark backdrop) + contrast stretch
+        if (!found) {
+          const minSide = Math.min(iw, ih);
+          const cropConfigs = [
+            { size: Math.round(minSide * 0.9), cy: 0.5 },
+            { size: Math.round(minSide * 0.72), cy: 0.5 },
+            { size: Math.round(minSide * 0.52), cy: 0.48 },
+            { size: Math.round(minSide * 0.78), cy: 0.42 },
+            { size: Math.round(minSide * 0.78), cy: 0.58 },
+          ];
+          for (const cfg of cropConfigs) {
+            const cropSize = Math.max(120, cfg.size);
+            const sx = Math.max(0, Math.round((iw - cropSize) / 2));
+            const sy = Math.max(0, Math.min(ih - cropSize, Math.round(ih * cfg.cy - cropSize / 2)));
+            const outSize = Math.min(1100, Math.max(800, cropSize));
+            found =
+              (await tryDetect(outSize, outSize, sx, sy, cropSize, cropSize, false)) ||
+              (await tryDetect(outSize, outSize, sx, sy, cropSize, cropSize, true));
+            if (found) break;
+          }
+        }
+
+        if (found) {
+          handleImportCode(found);
         } else {
           setStatusAlert({
             type: "error",
-            text: "No valid QR code found in this image. Try another screenshot.",
+            text: "No valid QR code found in this image. Try cropping closer to the QR or use Paste Code.",
           });
         }
       };
@@ -340,13 +524,46 @@ export default function ShareTimetable({
     }
   };
 
-  const handleDownloadQR = () => {
-    if (!qrCanvasRef.current) return;
-    const url = qrCanvasRef.current.toDataURL("image/png");
+  const handleDownloadQR = async () => {
+    void triggerLightHaptic();
+    const safeFileName = `${(studentName || "vtopia").replace(/\s+/g, "_")}_timetable_qr.png`;
+    let dataUrl = qrDataUrl;
+    if (!dataUrl) {
+      try {
+        dataUrl = await QRCode.toDataURL(shareCode, {
+          scale: 8,
+          margin: 4,
+          errorCorrectionLevel: "L",
+          color: {
+            dark: "#000000",
+            light: "#ffffff",
+          },
+        });
+      } catch {}
+    }
+    if (!dataUrl) return;
+
+    if (isCapacitorNative()) {
+      try {
+        const res = await saveNativeQrImage(dataUrl, safeFileName);
+        setQrSaveNotice(
+          res?.method === "share"
+            ? "Opened share sheet to save or send QR."
+            : "Saved to Gallery (Pictures/Vtopia).",
+        );
+      } catch {
+        setQrSaveNotice("Could not save QR image. Use Copy Share Code instead.");
+      }
+      return;
+    }
+
     const a = document.createElement("a");
-    a.href = url;
-    a.download = `${studentName.replace(/\s+/g, "_")}_timetable_qr.png`;
+    a.href = dataUrl;
+    a.download = safeFileName;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
+    setQrSaveNotice("QR image downloaded.");
   };
 
   const handleDeleteFriend = (id) => {
@@ -1016,7 +1233,13 @@ export default function ShareTimetable({
             {myClasses.length > 0 ? (
               <>
                 <div className="friend-qr-canvas-box">
-                  <canvas ref={qrCanvasRef} className="friend-qr-canvas" />
+                  {qrDataUrl ? (
+                    <img
+                      src={qrDataUrl}
+                      alt={`${studentName} timetable QR code`}
+                      className="friend-qr-canvas"
+                    />
+                  ) : null}
                 </div>
 
                 <p className="friend-qr-instructions">
@@ -1042,6 +1265,11 @@ export default function ShareTimetable({
                     <span>Save QR Image</span>
                   </button>
                 </div>
+                {qrSaveNotice ? (
+                  <p className="friend-qr-save-note" role="status">
+                    {qrSaveNotice}
+                  </p>
+                ) : null}
               </>
             ) : (
               <div className="friend-status-banner error">
@@ -1089,7 +1317,6 @@ export default function ShareTimetable({
                 className={`friend-tab-toggle ${addMode === "camera" ? "active" : ""}`}
                 onClick={() => {
                   setAddMode("camera");
-                  startCamera();
                 }}
               >
                 <Camera size={15} />

@@ -2,27 +2,34 @@ import { useEffect, useState } from "react";
 import { ChevronDown, Hand } from "lucide-react";
 import {
   buildAttendanceMatrix,
+  buildOverallAttendanceCourse,
   courseStatusSummary,
 } from "../attendance-matrix.js";
 import { triggerLightHaptic } from "../native-bridge.js";
 
-const courseKey = (c) => `${c.code}-${c.type || ""}-${c.slot || ""}`;
+const OVERALL_KEY = "OVERALL";
+const courseKey = (c) =>
+  c?.code === OVERALL_KEY
+    ? OVERALL_KEY
+    : `${c.code}-${c.type || ""}-${c.slot || ""}`;
 const fmtPct = (v) => (v === null || !Number.isFinite(v) ? "—" : `${v.toFixed(1)}%`);
 
 export default function AttendanceMatrix({ data }) {
   const courses = data?.attendance || [];
+  const overallCourse = courses.length ? buildOverallAttendanceCourse(courses) : null;
+  const options = overallCourse ? [overallCourse, ...courses] : [];
   const [selectedKey, setSelectedKey] = useState(() =>
-    courses[0] ? courseKey(courses[0]) : "",
+    courses.length ? OVERALL_KEY : "",
   );
   const [activeCell, setActiveCell] = useState(null);
 
   useEffect(() => {
-    if (!courses.length) {
+    if (!options.length) {
       setSelectedKey("");
       return;
     }
-    if (!courses.some((c) => courseKey(c) === selectedKey)) {
-      setSelectedKey(courseKey(courses[0]));
+    if (!options.some((c) => courseKey(c) === selectedKey)) {
+      setSelectedKey(OVERALL_KEY);
       setActiveCell(null);
     }
   }, [courses, selectedKey]);
@@ -36,7 +43,7 @@ export default function AttendanceMatrix({ data }) {
   }
 
   const course =
-    courses.find((c) => courseKey(c) === selectedKey) || courses[0];
+    options.find((c) => courseKey(c) === selectedKey) || overallCourse;
   const summary = courseStatusSummary(course, 75);
   const rows = buildAttendanceMatrix(course, {
     maxAttend: 5,
@@ -77,7 +84,7 @@ export default function AttendanceMatrix({ data }) {
                 setActiveCell(null);
               }}
             >
-              {courses.map((c) => (
+              {options.map((c) => (
                 <option key={courseKey(c)} value={courseKey(c)}>
                   {c.title || c.code}
                 </option>

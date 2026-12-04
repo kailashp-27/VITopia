@@ -52,6 +52,14 @@ test("session token authenticates, expires, and rejects tampering", () => {
   assert.throws(() => unsealSession(token, 301000), {
     code: "SESSION_EXPIRED",
   });
+  const authToken = sealSession(
+    { authorizedID: "23BCE1042", csrf: "auth-csrf", cookies: { cookies: [] } },
+    1000,
+  );
+  assert.equal(unsealSession(authToken, 20 * 60 * 1000).authorizedID, "23BCE1042");
+  assert.throws(() => unsealSession(authToken, 26 * 60 * 1000), {
+    code: "SESSION_EXPIRED",
+  });
   const raw = Buffer.from(token, "base64url");
   raw[35] ^= 1;
   assert.throws(() => unsealSession(raw.toString("base64url"), 2000), {

@@ -1,4 +1,5 @@
-export const TIMETABLE_BADGE_ORDER = ["attendance", "venue", "slot"];
+export const TIMETABLE_BADGE_ORDER = ["attendance", "venue", "type", "slot"];
+export const DEFAULT_TIMETABLE_BADGES = ["attendance", "venue"];
 
 /**
  * Normalizes stored timetable display preferences (legacy single string or
@@ -6,14 +7,14 @@ export const TIMETABLE_BADGE_ORDER = ["attendance", "venue", "slot"];
  */
 export function normalizeTimetableBadges(value) {
   if (value === null || value === undefined || value === "") {
-    return ["attendance"];
+    return [...DEFAULT_TIMETABLE_BADGES];
   }
   let rawList = [];
   if (Array.isArray(value)) {
     rawList = value;
   } else if (typeof value === "string") {
     const trimmed = value.trim();
-    if (!trimmed) return ["attendance"];
+    if (!trimmed) return [...DEFAULT_TIMETABLE_BADGES];
     if (trimmed === "none") return [];
     if (trimmed.startsWith("[")) {
       try {
@@ -47,26 +48,29 @@ export function toggleTimetableBadge(current, id) {
 }
 
 /**
- * Computes an adaptive card layout depending on whether 0, 1, 2, or 3
- * timetable card details are enabled.
+ * Computes an adaptive card layout depending on which timetable details
+ * (attendance, venue, class type pill, slot) are enabled.
  */
 export function getTimetableBadgeLayout(value) {
   const active = normalizeTimetableBadges(value);
-  if (active.length === 0) {
-    return { active, count: 0, right: null, sub: [] };
-  }
-  if (active.length === 1) {
-    return { active, count: 1, right: active[0], sub: [] };
-  }
-  if (active.length === 2) {
-    const right = active.includes("attendance") ? "attendance" : active[1];
-    const sub = active.filter((id) => id !== right);
-    return { active, count: 2, right, sub };
-  }
+  const showVenue = active.includes("venue");
+  const showType = active.includes("type");
+  const rightTop = active.includes("attendance")
+    ? "attendance"
+    : active.includes("slot")
+      ? "slot"
+      : null;
+  const sub = [];
+  if (showVenue) sub.push("venue");
+  if (active.includes("slot") && rightTop !== "slot") sub.push("slot");
+
   return {
     active,
-    count: 3,
-    right: "attendance",
-    sub: ["venue", "slot"],
+    count: active.length,
+    showVenue,
+    showType,
+    right: rightTop,
+    rightBottom: showType ? "type" : null,
+    sub,
   };
 }

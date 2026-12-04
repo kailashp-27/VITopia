@@ -42,6 +42,8 @@ test("applyTheme sets light/dark status tokens and falls back to amoled-black", 
     assert.equal(vars.get("--status-good"), "#15803d");
     assert.equal(vars.get("--status-warning"), "#b45309");
     assert.equal(vars.get("--status-danger"), "#dc2626");
+    assert.equal(vars.get("--theory-color"), appliedLight.accent);
+    assert.equal(vars.get("--lab-color"), appliedLight.amber);
     assert.equal(vars.get("color-scheme"), "light");
 
     const appliedAzure = applyTheme("midnight-azure");
@@ -49,6 +51,8 @@ test("applyTheme sets light/dark status tokens and falls back to amoled-black", 
     assert.equal(vars.get("--on-accent"), "#0b1320");
     assert.equal(vars.get("--status-good"), "#4ade80");
     assert.equal(vars.get("--status-warning"), "#eab308");
+    assert.equal(vars.get("--theory-color"), appliedAzure.accent);
+    assert.equal(vars.get("--lab-color"), appliedAzure.amber);
     assert.equal(vars.get("color-scheme"), "dark");
 
     const fallback = applyTheme("non-existent-theme");

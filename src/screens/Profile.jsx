@@ -17,6 +17,7 @@ import {
   GraduationCap,
   Hash,
   Home,
+  KeyRound,
   Layout,
   MapPin,
   Mail,
@@ -38,11 +39,13 @@ import { getExamCountdown } from "../exam-utils.js";
 import { demo } from "../demo.js";
 import { THEMES, applyTheme, getSavedThemeId } from "../theme.js";
 import { useBackOverlay } from "../hooks/useBackOverlay.js";
+import { loadNotesTodos } from "../notes-todo.js";
 import {
   configureBackgroundSync,
   getBackgroundSyncStatus,
   isCapacitorNative,
   isHapticsEnabled,
+  openNativeExternalUrl,
   requestSyncNotificationPermission,
   saveBackgroundCredentials,
   setHapticsEnabled,
@@ -96,27 +99,46 @@ function inferYearFromReg(reg) {
   return "";
 }
 
-function renderPreviewWidget(widgetType, compact = false) {
+function renderPreviewWidget(widgetType, compact = false, isLab = false) {
   const cls = compact ? "class-meta-chip" : "class-widget";
   if (widgetType === "attendance") {
     return (
       <span className={`${cls} attendance-widget good`} key="attendance">
-        85.0%
+        {isLab ? "92.0%" : "85.0%"}
       </span>
     );
   }
   if (widgetType === "venue") {
+    const venue = isLab ? "AB3-710" : "AB3-606";
+    if (compact) {
+      return (
+        <span className="class-venue-line" key="venue">
+          <MapPin size={12} aria-hidden="true" />
+          <span>{venue}</span>
+        </span>
+      );
+    }
     return (
       <span className={`${cls} venue-widget`} key="venue">
-        <MapPin size={11} />
-        <span>AB1-313</span>
+        <MapPin size={11} aria-hidden="true" />
+        <span>{venue}</span>
+      </span>
+    );
+  }
+  if (widgetType === "type") {
+    return (
+      <span
+        className={`${cls} type-widget ${isLab ? "is-lab" : "is-theory"}`}
+        key="type"
+      >
+        {isLab ? "LAB" : "THEORY"}
       </span>
     );
   }
   if (widgetType === "slot") {
     return (
       <span className={`${cls} slot-widget`} key="slot">
-        A1
+        {isLab ? "L37" : "G1"}
       </span>
     );
   }
@@ -127,30 +149,36 @@ const WIDGET_OPTIONS = [
   {
     id: "attendance",
     label: "Course Attendance",
-    description: "Current course attendance percentage",
+    description: "Attendance % pill in green, yellow, or red/orange",
     sample: <span className="class-widget attendance-widget good">85.0%</span>,
   },
   {
     id: "venue",
     label: "Course Place (Venue)",
-    description: "Classroom or lab location",
+    description: "Classroom or lab venue under course name",
     sample: (
-      <span className="class-widget venue-widget">
-        <MapPin size={11} />
-        <span>AB1-313</span>
+      <span className="class-venue-line">
+        <MapPin size={12} aria-hidden="true" />
+        <span>AB3-606</span>
       </span>
     ),
+  },
+  {
+    id: "type",
+    label: "Class Type (Theory / Lab)",
+    description: "Subtle THEORY or LAB pill badge",
+    sample: <span className="class-widget type-widget is-theory">THEORY</span>,
   },
   {
     id: "slot",
     label: "Course Slot",
     description: "Course timetable slot code",
-    sample: <span className="class-widget slot-widget">A1</span>,
+    sample: <span className="class-widget slot-widget">G1</span>,
   },
   {
     id: "none",
     label: "Hide all",
-    description: "Show only time and course name",
+    description: "Show only 12h time and course name",
     sample: <span className="class-widget none-widget">—</span>,
   },
 ];
@@ -264,12 +292,14 @@ export default function ProfileDetails({
   data,
   page,
   onNavigate,
-  timetableWidget = "attendance",
+  timetableWidget,
   onWidgetChange,
   demoMode = false,
 }) {
   const [copiedKey, setCopiedKey] = useState(null);
+  const [revealedCreds, setRevealedCreds] = useState({});
   const [showCgpa, setShowCgpa] = useState(false);
+  const [previewLab, setPreviewLab] = useState(false);
   const [activeThemeId, setActiveThemeId] = useState(getSavedThemeId());
   const [hapticsEnabled, setHapticsEnabledState] = useState(() =>
     isHapticsEnabled(),
@@ -441,7 +471,15 @@ export default function ProfileDetails({
     (demoMode ? "89.0" : "");
   const proctor =
     profile?.proctor || (demoMode ? demo.overview?.profile?.proctor : null);
+  const credentials = demoMode
+    ? demo.overview?.credentials
+    : data?.overview?.credentials;
   const hasDetails = Boolean(studentName || regNumber || demoMode);
+  const notesAccountKey = demoMode ? "DEMO" : regNumber || "";
+  const pendingTodosCount =
+    page === "profile"
+      ? loadNotesTodos(notesAccountKey).todos.filter((t) => !t.done).length
+      : 0;
 
   const registered = data?.overview?.courses;
   const courses = registered?.length ? registered : data?.attendance || [];
@@ -519,6 +557,27 @@ export default function ProfileDetails({
           </button>
           <button onClick={() => onNavigate("cgpa-calculator")}>
             CGPA predictor <span aria-hidden="true">›</span>
+          </button>
+          <button onClick={() => onNavigate("notes-todo")}>
+            <div className="profile-nav-title-wrap">
+              <div className="profile-nav-title-row">
+                <span className="profile-nav-title">Notes &amp; To-Do</span>
+                {pendingTodosCount > 0 ? (
+                  <span
+                    className="profile-count-circle"
+                    aria-label={`${pendingTodosCount} pending`}
+                  >
+                    {pendingTodosCount}
+                  </span>
+                ) : null}
+              </div>
+              {pendingTodosCount > 0 ? (
+                <small className="profile-pending-sub">
+                  {pendingTodosCount} pending {pendingTodosCount === 1 ? "task" : "tasks"}
+                </small>
+              ) : null}
+            </div>
+            <span aria-hidden="true">›</span>
           </button>
           <button onClick={() => onNavigate("settings")}>
             Settings <span aria-hidden="true">›</span>
@@ -727,6 +786,15 @@ export default function ProfileDetails({
             >
               Background sync <span aria-hidden="true">›</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                void triggerLightHaptic();
+                void openNativeExternalUrl("https://forms.gle/xHA6op2VhYW7Ku2Y9");
+              }}
+            >
+              Bugs &amp; Suggestions <span aria-hidden="true">›</span>
+            </button>
           </nav>
 
           <div className="settings-toggle-row">
@@ -767,32 +835,73 @@ export default function ProfileDetails({
             <div className="widget-preview-card">
               <div className="widget-preview-head">
                 <span className="widget-preview-title">Live Preview</span>
-                <span className="widget-preview-mode">
-                  {previewLayout.count === 0
-                    ? "Minimal"
-                    : `${previewLayout.count} selected`}
-                </span>
+                <div className="widget-preview-head-right">
+                  <div className="widget-preview-toggle" role="group" aria-label="Preview class type">
+                    <button
+                      type="button"
+                      className={!previewLab ? "is-active" : ""}
+                      onClick={() => {
+                        void triggerLightHaptic();
+                        setPreviewLab(false);
+                      }}
+                    >
+                      Theory
+                    </button>
+                    <button
+                      type="button"
+                      className={previewLab ? "is-active" : ""}
+                      onClick={() => {
+                        void triggerLightHaptic();
+                        setPreviewLab(true);
+                      }}
+                    >
+                      Lab
+                    </button>
+                  </div>
+                  <span className="widget-preview-mode">
+                    {previewLayout.count === 0
+                      ? "Minimal"
+                      : `${previewLayout.count} selected`}
+                  </span>
+                </div>
               </div>
               <article
-                className={`daily-class preview-daily-class layout-${previewLayout.count}`}
+                className={`daily-class preview-daily-class layout-${previewLayout.count} ${previewLab ? "is-lab" : "is-theory"}`}
               >
                 <div className="class-time">
-                  <time>08:00</time>
-                  <small>08:50</small>
+                  <time>{previewLab ? "2:00 PM" : "8:55 AM"}</time>
+                  <small>{previewLab ? "2:50 PM" : "9:45 AM"}</small>
                 </div>
+                <span
+                  className={`class-type-bar ${previewLab ? "is-lab" : "is-theory"}`}
+                  aria-hidden="true"
+                />
                 <div className="class-info">
-                  <h3>Software Engineering</h3>
+                  <h3>
+                    {previewLab
+                      ? "Autonomous Drones Lab"
+                      : "Autonomous Drones"}
+                  </h3>
                   {previewLayout.sub.length ? (
                     <div className="class-meta-strip">
                       {previewLayout.sub.map((id) =>
-                        renderPreviewWidget(id, true),
+                        renderPreviewWidget(id, true, previewLab),
                       )}
                     </div>
                   ) : null}
                 </div>
-                {previewLayout.right ? (
+                {previewLayout.right || previewLayout.rightBottom ? (
                   <div className="class-right">
-                    {renderPreviewWidget(previewLayout.right)}
+                    {previewLayout.right
+                      ? renderPreviewWidget(previewLayout.right, false, previewLab)
+                      : null}
+                    {previewLayout.rightBottom
+                      ? renderPreviewWidget(
+                          previewLayout.rightBottom,
+                          false,
+                          previewLab,
+                        )
+                      : null}
                   </div>
                 ) : null}
               </article>
@@ -1025,6 +1134,29 @@ export default function ProfileDetails({
                   <span className="proctor-shortcut-arrow" aria-hidden="true">›</span>
                 </button>
               ) : null}
+
+              <button
+                type="button"
+                className="proctor-shortcut-card"
+                onClick={() => onNavigate("credentials")}
+                aria-label="View your VTOP credentials"
+              >
+                <div className="proctor-shortcut-left">
+                  <div className="proctor-shortcut-icon" aria-hidden="true">
+                    <KeyRound size={20} />
+                  </div>
+                  <div>
+                    <span className="proctor-shortcut-label">My Info</span>
+                    <strong className="proctor-shortcut-name">Your Credentials</strong>
+                    <span className="proctor-shortcut-cabin">
+                      {credentials?.available && credentials?.items?.length
+                        ? `${credentials.items.length} campus accounts`
+                        : "Account, username, default password & URL"}
+                    </span>
+                  </div>
+                </div>
+                <span className="proctor-shortcut-arrow" aria-hidden="true">›</span>
+              </button>
 
               {/* Three small boxes: Student Name, Registration Number, Application Number */}
               <div className="student-trio-grid">
@@ -1375,6 +1507,174 @@ export default function ProfileDetails({
 
               <p className="footnote student-details-footnote">
                 Proctor details fetched directly from VTOP Student Profile.
+              </p>
+            </>
+          )}
+        </section>
+      ) : null}
+      {page === "credentials" ? (
+        <section className="credentials-screen" aria-label="Your Credentials">
+          {!credentials ? (
+            <div className="empty-workspace">
+              <p>Credentials not synced yet. Sync once in Profile to load them from VTOP.</p>
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => onNavigate("profile")}
+              >
+                Go to sync
+              </button>
+            </div>
+          ) : !credentials.available ? (
+            <div className="empty-workspace">
+              <p>{credentials.message || "Credentials could not be read from VTOP."}</p>
+            </div>
+          ) : !credentials.items?.length ? (
+            <div className="empty-workspace">
+              <p>No account credentials were listed on VTOP My Info.</p>
+            </div>
+          ) : (
+            <>
+              <div className="credentials-list">
+                {credentials.items.map((item, index) => {
+                  const credKey = `${item.account}-${index}`;
+                  const isRevealed = Boolean(revealedCreds[credKey]);
+                  const hasSecret = Boolean(item.defaultCredential);
+                  return (
+                    <article key={credKey} className="credential-card">
+                      <div className="credential-card-head">
+                        <div className="credential-account-title">
+                          <KeyRound size={15} aria-hidden="true" />
+                          <strong>{item.account || "Account"}</strong>
+                        </div>
+                        {item.url ? (
+                          <button
+                            type="button"
+                            className="icon-text-btn"
+                            title="Open account URL"
+                            aria-label={`Open ${item.account} URL`}
+                            onClick={() => {
+                              void triggerLightHaptic();
+                              if (isNative) {
+                                void openNativeExternalUrl(item.url);
+                              } else {
+                                window.open(item.url, "_blank", "noopener,noreferrer");
+                              }
+                            }}
+                          >
+                            <ExternalLink size={13} />
+                            <span>Open</span>
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <div className="credential-rows">
+                        <div className="credential-row">
+                          <span className="credential-field-label">Username</span>
+                          <div className="credential-field-value">
+                            <strong>{item.username || "—"}</strong>
+                            {item.username ? (
+                              <button
+                                type="button"
+                                className="icon-text-btn"
+                                aria-label="Copy username"
+                                onClick={() => copyText(item.username, `cred-user-${credKey}`)}
+                              >
+                                {copiedKey === `cred-user-${credKey}` ? (
+                                  <Check size={13} />
+                                ) : (
+                                  <Copy size={13} />
+                                )}
+                                <span>
+                                  {copiedKey === `cred-user-${credKey}` ? "Copied" : "Copy"}
+                                </span>
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <div className="credential-row">
+                          <span className="credential-field-label">Default Credentials</span>
+                          <div className="credential-field-value">
+                            <strong
+                              className={`credential-secret-value ${isRevealed ? "is-revealed" : "is-masked"}`}
+                            >
+                              {!hasSecret
+                                ? "—"
+                                : isRevealed
+                                  ? item.defaultCredential
+                                  : "••••••••"}
+                            </strong>
+                            {hasSecret ? (
+                              <div className="credential-secret-actions">
+                                <button
+                                  type="button"
+                                  className={`credential-info-btn ${isRevealed ? "is-active" : ""}`}
+                                  aria-label={isRevealed ? "Hide default credential" : "Show default credential"}
+                                  aria-pressed={isRevealed}
+                                  title={isRevealed ? "Hide default credential" : "Show default credential"}
+                                  onClick={() => {
+                                    void triggerLightHaptic();
+                                    setRevealedCreds((prev) => ({
+                                      ...prev,
+                                      [credKey]: !prev[credKey],
+                                    }));
+                                  }}
+                                >
+                                  {isRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="icon-text-btn"
+                                  aria-label="Copy default credential"
+                                  onClick={() =>
+                                    copyText(item.defaultCredential, `cred-pass-${credKey}`)
+                                  }
+                                >
+                                  {copiedKey === `cred-pass-${credKey}` ? (
+                                    <Check size={13} />
+                                  ) : (
+                                    <Copy size={13} />
+                                  )}
+                                  <span>
+                                    {copiedKey === `cred-pass-${credKey}` ? "Copied" : "Copy"}
+                                  </span>
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {item.url ? (
+                          <div className="credential-row">
+                            <span className="credential-field-label">URL</span>
+                            <div className="credential-field-value">
+                              <span className="credential-url-text">{item.url}</span>
+                              <button
+                                type="button"
+                                className="icon-text-btn"
+                                aria-label="Copy URL"
+                                onClick={() => copyText(item.url, `cred-url-${credKey}`)}
+                              >
+                                {copiedKey === `cred-url-${credKey}` ? (
+                                  <Check size={13} />
+                                ) : (
+                                  <Copy size={13} />
+                                )}
+                                <span>
+                                  {copiedKey === `cred-url-${credKey}` ? "Copied" : "Copy"}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+              <p className="footnote student-details-footnote">
+                Tap the eye icon beside Default Credentials to show or hide them.
               </p>
             </>
           )}

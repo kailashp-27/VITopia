@@ -39,6 +39,29 @@ export const demo = {
     },
     cgpa: "9.18",
     creditsEarned: "89.0",
+    credentials: {
+      available: true,
+      items: [
+        {
+          account: "VTOP Portal",
+          username: "23BCE1042",
+          defaultCredential: "Vit@2023Demo",
+          url: "https://vtopcc.vit.ac.in/vtop/login",
+        },
+        {
+          account: "Campus Wi-Fi (CyberRoam)",
+          username: "23BCE1042",
+          defaultCredential: "Wifi#1042Pass",
+          url: "https://172.16.1.1:8090",
+        },
+        {
+          account: "VIT Student Mail (Google)",
+          username: "aditya.sharma2023@vitstudent.ac.in",
+          defaultCredential: "Mail@2023Aug",
+          url: "https://mail.google.com",
+        },
+      ],
+    },
     ods: {
       available: true,
       entries: 3,
@@ -447,18 +470,24 @@ export const demo = {
     },
   ],
   biometric: {
-    date: "09-Mar-2026",
+    date: "02-Dec-2026",
     records: [
       {
         slNo: "1",
-        venue: "AB2-707",
-        punchTime: "09-Mar-2026 07:54:08",
-        status: "Punched outside Attendance Hours",
+        venue: "AB3-605",
+        punchTime: "02-Dec-2026 08:16:17",
+        status: "Not Punched within first 15 minutes of the class",
       },
       {
         slNo: "2",
-        venue: "AB2-707",
-        punchTime: "09-Mar-2026 08:00:23",
+        venue: "AB3-607",
+        punchTime: "02-Dec-2026 09:40:27",
+        status: "Not Punched within first 15 minutes of the class",
+      },
+      {
+        slNo: "3",
+        venue: "AB3-603",
+        punchTime: "02-Dec-2026 10:48:12",
         status: "Posted",
       },
     ],

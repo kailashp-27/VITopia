@@ -17,6 +17,7 @@ import java.util.List;
 public final class SyncNotificationHelper {
     public static final String CHANNEL_ID = "vtopia_sync_progress";
     public static final String ALERTS_CHANNEL_ID = "vtopia_sync_alerts";
+    public static final String TODO_CHANNEL_ID = "vtopia_todo_reminders";
     public static final int NOTIFICATION_ID = 4201;
     public static final int MARKS_ALERT_NOTIFICATION_ID = 4203;
 
@@ -156,6 +157,58 @@ public final class SyncNotificationHelper {
         try {
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID);
         } catch (Exception ignored) {
+        }
+    }
+
+    public static void ensureTodoChannel(Context context) {
+        createChannelIfMissing(
+            context,
+            TODO_CHANNEL_ID,
+            "To-Do Reminders",
+            "Reminders for due tasks and assignments",
+            NotificationManager.IMPORTANCE_HIGH,
+            true
+        );
+    }
+
+    public static void showTodoReminder(
+        Context context,
+        String todoId,
+        String text,
+        String courseCode
+    ) {
+        if (context == null || TextUtils.isEmpty(text) || !hasPermission(context)) {
+            return;
+        }
+        ensureTodoChannel(context);
+
+        Intent launchIntent = new Intent(context, MainActivity.class);
+        launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        launchIntent.putExtra(MainActivity.EXTRA_WIDGET_TARGET, "notes-todo");
+        int notifId = 10000 + Math.abs((todoId != null ? todoId : text).hashCode() % 40000);
+        PendingIntent contentIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        String title = (courseCode != null && !courseCode.trim().isEmpty())
+            ? "To-Do · " + courseCode.trim()
+            : "To-Do Reminder";
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, TODO_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_vtopia)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(contentIntent)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true);
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build());
+        } catch (SecurityException ignored) {
         }
     }
 }

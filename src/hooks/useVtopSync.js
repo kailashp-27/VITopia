@@ -218,7 +218,11 @@ export function useVtopSync({
     }
   }
 
-  async function buildCredentialPayload(signal, activeChallenge = challenge) {
+  async function buildCredentialPayload(
+    signal,
+    activeChallenge = challenge,
+    options = {},
+  ) {
     if (!username.trim() || !password)
       throw new Error("Enter your VTOP username and password first.");
     const verification = await prepareVerification({
@@ -245,7 +249,8 @@ export function useVtopSync({
       setProgress("Enter the six characters below, then tap Verify and sync.");
       return null;
     }
-    if (remember) {
+    const oneTime = Boolean(options?.oneTime);
+    if (remember && !oneTime) {
       try {
         const normalizedUser = username.trim().toUpperCase();
         await saveLogin(normalizedUser, password);
@@ -256,7 +261,7 @@ export function useVtopSync({
           apiBase: getApiBase() || "https://vtopia-chennai.vercel.app",
         });
       } catch {}
-    } else if (saved) {
+    } else if (saved && !oneTime && !options?.preserveSavedLogin) {
       try {
         await clearLogin();
         void clearBackgroundCredentials();
@@ -272,8 +277,9 @@ export function useVtopSync({
     };
   }
 
-  async function runSync(event) {
-    const semesterOnly = !!token;
+  async function runSync(event, options = {}) {
+    const forceLogin = Boolean(options?.forceLogin);
+    const semesterOnly = Boolean(token && !forceLogin);
     event?.preventDefault();
     if (busy || !online) return;
     if ((!semesterOnly || !token) && (!username.trim() || !password)) {
@@ -300,7 +306,7 @@ export function useVtopSync({
       if (semesterOnly && token) {
         payload = { token, semesterId };
       } else {
-        payload = await buildCredentialPayload(signal);
+        payload = await buildCredentialPayload(signal, challenge, options);
         if (!payload) {
           void cancelSyncNotification();
           return;
@@ -347,10 +353,13 @@ export function useVtopSync({
       setCaptcha("");
       setManual(false);
       setSemesterId(result.data.semester.id);
-      if (remember) {
+      if (remember && !options?.oneTime) {
         setSaved(true);
         setEditing(false);
-      } else setPassword("");
+      } else {
+        setPassword("");
+        if (options?.oneTime) setEditing(false);
+      }
       await onData?.(result.data);
 
       let overviewFailed = false;
@@ -417,6 +426,7 @@ export function useVtopSync({
             : "Attendance and marks synced. Academic calendar could not be fetched.",
         );
       }
+
       setCompleted(true);
       didSucceed = true;
       void showSyncNotification({

@@ -206,6 +206,16 @@ export function applyTheme(themeId) {
     "--status-danger-bg",
     isLight ? "rgba(220, 38, 38, 0.12)" : "rgba(248, 113, 113, 0.14)",
   );
+  root.style.setProperty("--theory-color", theme.accent);
+  root.style.setProperty(
+    "--theory-bg",
+    `color-mix(in srgb, ${theme.accent} ${isLight ? 12 : 16}%, transparent)`,
+  );
+  root.style.setProperty("--lab-color", theme.amber);
+  root.style.setProperty(
+    "--lab-bg",
+    `color-mix(in srgb, ${theme.amber} ${isLight ? 14 : 18}%, transparent)`,
+  );
   root.style.setProperty("color-scheme", theme.group);
 
   // Synonyms and legacy variable aliases so all components update

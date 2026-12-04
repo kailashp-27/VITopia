@@ -1,5 +1,21 @@
 import { attendancePlan } from "./calc.js";
 
+export function buildOverallAttendanceCourse(courses = []) {
+  let attended = 0;
+  let total = 0;
+  for (const c of courses || []) {
+    attended += Number(c?.attended) || 0;
+    total += Number(c?.total) || 0;
+  }
+  return {
+    code: "OVERALL",
+    title: "Overall Attendance",
+    type: `${(courses || []).length} courses`,
+    attended,
+    total,
+  };
+}
+
 export function attendanceTier(percent, target = 75) {
   if (percent === null || !Number.isFinite(percent)) return "neutral";
   if (percent < target) return "danger";

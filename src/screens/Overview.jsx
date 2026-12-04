@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   Clock3,
   MapPin,
+  Plus,
   User,
   X,
 } from "lucide-react";
@@ -16,6 +17,7 @@ import {
   scheduleForDate,
   classTiming,
   shiftDate,
+  formatClock12,
 } from "../schedule.js";
 import { readFacultyCabins } from "../db.js";
 import { useBackOverlay } from "../hooks/useBackOverlay.js";
@@ -28,11 +30,11 @@ const isLabSession = (item) =>
   /^L\d/i.test(item?.slot || "") ||
   /\blab\b/i.test(item?.title || item?.courseTitle || "");
 
-function renderTimetableWidget(item, widgetType, attendanceMap, compact = false) {
+function renderTimetableWidget(item, widgetType, courses, compact = false) {
   const baseClass = compact ? "class-meta-chip" : "class-widget";
   if (widgetType === "none") return null;
   if (widgetType === "attendance") {
-    const course = attendanceMap.get(item.code);
+    const course = resolveMatchingCourse(courses, item);
     let pct = "—";
     let statusClass = "good";
     if (course && course.total > 0) {
@@ -67,14 +69,37 @@ function renderTimetableWidget(item, widgetType, attendanceMap, compact = false)
     );
   }
   if (widgetType === "venue") {
+    if (compact) {
+      return (
+        <span
+          key="venue"
+          className="class-venue-line"
+          title={item.venue || "Room not listed"}
+        >
+          <MapPin size={12} aria-hidden="true" />
+          <span>{item.venue || "Room not listed"}</span>
+        </span>
+      );
+    }
     return (
       <span
         key="venue"
         className={`${baseClass} venue-widget`}
         title={item.venue || "Room not listed"}
       >
-        <MapPin size={11} />
+        <MapPin size={11} aria-hidden="true" />
         <span>{item.venue || "Room not listed"}</span>
+      </span>
+    );
+  }
+  if (widgetType === "type") {
+    const lab = isLabSession(item);
+    return (
+      <span
+        key="type"
+        className={`${baseClass} type-widget ${lab ? "is-lab" : "is-theory"}`}
+      >
+        {lab ? "LAB" : "THEORY"}
       </span>
     );
   }
@@ -108,6 +133,7 @@ function CourseBottomSheet({
   data,
   onClose,
   onOpenHistory,
+  onOpenNotes,
   cabins = {},
 }) {
   useEffect(() => {
@@ -138,6 +164,7 @@ function CourseBottomSheet({
     course && course.total > 0
       ? attendancePlan(course.attended, course.total, 75)
       : null;
+  const isAtExact75 = percent !== null && Math.abs(percent - 75) < 0.05;
   const bufferLabel = !course
     ? null
     : course.total === 0
@@ -146,7 +173,9 @@ function CourseBottomSheet({
         ? `Attend next ${plan.attend} class${plan.attend === 1 ? "" : "es"} for 75%`
         : plan && plan.skip > 0
           ? `Can skip ${plan.skip} class${plan.skip === 1 ? "" : "es"}`
-          : "Right at 75% — attend next";
+          : isAtExact75
+            ? "Right at 75% — attend next"
+            : "No classes to skip yet";
   const bufferTone =
     !course || course.total === 0
       ? "neutral"
@@ -154,7 +183,9 @@ function CourseBottomSheet({
         ? "danger"
         : plan && plan.skip > 0
           ? "good"
-          : "warning";
+          : isAtExact75
+            ? "warning"
+            : "good";
 
   return (
     <div
@@ -202,7 +233,15 @@ function CourseBottomSheet({
                       {bufferLabel}
                     </span>
                   ) : null}
-                  {onOpenHistory ? (
+                </>
+              ) : (
+                <div className="sheet-attendance-ratio">
+                  Attendance data not available for this course.
+                </div>
+              )}
+              {(course && onOpenHistory) || onOpenNotes ? (
+                <div className="sheet-actions-row">
+                  {course && onOpenHistory ? (
                     <button
                       type="button"
                       className="sheet-history-btn"
@@ -215,12 +254,21 @@ function CourseBottomSheet({
                       <span aria-hidden="true">›</span>
                     </button>
                   ) : null}
-                </>
-              ) : (
-                <div className="sheet-attendance-ratio">
-                  Attendance data not available for this course.
+                  {onOpenNotes ? (
+                    <button
+                      type="button"
+                      className="sheet-history-btn"
+                      onClick={() => {
+                        void triggerLightHaptic();
+                        onOpenNotes(item.code);
+                      }}
+                    >
+                      <Plus size={12} strokeWidth={2.5} aria-hidden="true" />
+                      <span>Add Notes</span>
+                    </button>
+                  ) : null}
                 </div>
-              )}
+              ) : null}
             </div>
           </div>
 
@@ -232,7 +280,7 @@ function CourseBottomSheet({
               <div className="sheet-detail-text">
                 <small>Timing & Slot</small>
                 <strong>
-                  {item.start} – {item.end}
+                  {formatClock12(item.start)} – {formatClock12(item.end)}
                   {item.slot ? ` · ${item.slot}` : ""}
                 </strong>
               </div>
@@ -318,7 +366,7 @@ function DailyTimetable({
   data,
   onSync,
   now,
-  timetableWidget = "attendance",
+  timetableWidget,
   onSelectClass,
 }) {
   const today = todayISO();
@@ -348,9 +396,7 @@ function DailyTimetable({
   const titles = new Map(
     data.attendance.map((course) => [course.code, course.title]),
   );
-  const attendanceMap = new Map(
-    (data.attendance || []).map((course) => [course.code, course]),
-  );
+  const courses = data.attendance || [];
   const badgeLayout = getTimetableBadgeLayout(timetableWidget);
   return (
     <section className="daily-timetable">
@@ -425,7 +471,7 @@ function DailyTimetable({
               return (
                 <article
                   key={`${item.code}-${item.start}-${item.type}`}
-                  className={`daily-class layout-${badgeLayout.count} ${date === today ? timing : ""} ${isCurrent ? "highlighted is-current" : ""} ${isLab ? "is-lab" : ""}`}
+                  className={`daily-class layout-${badgeLayout.count} ${date === today ? timing : ""} ${isCurrent ? "highlighted is-current" : ""} ${isLab ? "is-lab" : "is-theory"}`}
                   onClick={() => onSelectClass(item)}
                   role="button"
                   tabIndex={0}
@@ -438,9 +484,13 @@ function DailyTimetable({
                   }}
                 >
                   <div className="class-time">
-                    <time>{item.start}</time>
-                    <small>{item.end}</small>
+                    <time>{formatClock12(item.start)}</time>
+                    <small>{formatClock12(item.end)}</small>
                   </div>
+                  <span
+                    className={`class-type-bar ${isLab ? "is-lab" : "is-theory"}`}
+                    aria-hidden="true"
+                  />
                   <div className="class-info">
                     <h3
                       title={
@@ -452,18 +502,27 @@ function DailyTimetable({
                     {badgeLayout.sub.length ? (
                       <div className="class-meta-strip">
                         {badgeLayout.sub.map((id) =>
-                          renderTimetableWidget(item, id, attendanceMap, true),
+                          renderTimetableWidget(item, id, courses, true),
                         )}
                       </div>
                     ) : null}
                   </div>
-                  {badgeLayout.right ? (
+                  {badgeLayout.right || badgeLayout.rightBottom ? (
                     <div className="class-right">
-                      {renderTimetableWidget(
-                        item,
-                        badgeLayout.right,
-                        attendanceMap,
-                      )}
+                      {badgeLayout.right
+                        ? renderTimetableWidget(
+                            item,
+                            badgeLayout.right,
+                            courses,
+                          )
+                        : null}
+                      {badgeLayout.rightBottom
+                        ? renderTimetableWidget(
+                            item,
+                            badgeLayout.rightBottom,
+                            courses,
+                          )
+                        : null}
                     </div>
                   ) : null}
                 </article>
@@ -619,7 +678,8 @@ function OdDetailsModal({ open, data, onClose }) {
 export default function Overview({
   data,
   onNavigate,
-  timetableWidget = "attendance",
+  onOpenNotes,
+  timetableWidget,
 }) {
   const [now, setNow] = useState(() => new Date());
   const [selectedClass, setSelectedClass] = useState(null);
@@ -745,6 +805,10 @@ export default function Overview({
           onOpenHistory={(course) => {
             setSelectedClass(null);
             setHistoryCourse(course);
+          }}
+          onOpenNotes={(courseCode) => {
+            setSelectedClass(null);
+            onOpenNotes?.(courseCode);
           }}
           cabins={cabins}
         />

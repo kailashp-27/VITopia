@@ -165,6 +165,50 @@ export async function consumePendingBackgroundSync() {
   }
 }
 
+export async function scheduleNativeTodoReminder({
+  id,
+  text,
+  courseCode = "",
+  triggerAtMs,
+} = {}) {
+  if (!isCapacitorNative() || !id || !text || !Number.isFinite(triggerAtMs)) {
+    return false;
+  }
+  try {
+    const res = await VtopiaWidget.scheduleTodoReminder({
+      id,
+      text,
+      courseCode: courseCode || "",
+      triggerAtMs: Math.round(triggerAtMs),
+    });
+    return Boolean(res?.scheduled);
+  } catch {
+    return false;
+  }
+}
+
+export async function cancelNativeTodoReminder(id) {
+  if (!isCapacitorNative() || !id) return;
+  try {
+    await VtopiaWidget.cancelTodoReminder({ id });
+  } catch {}
+}
+
+export async function requestNativeCameraPermission() {
+  if (!isCapacitorNative()) return true;
+  try {
+    const res = await VtopiaWidget.requestCameraPermission();
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function saveNativeQrImage(dataUrl, fileName) {
+  if (!isCapacitorNative()) return null;
+  return VtopiaWidget.saveQrImage({ dataUrl, fileName });
+}
+
 const HAPTICS_STORAGE_KEY = "vtopia_haptics_enabled";
 
 export function isHapticsEnabled() {

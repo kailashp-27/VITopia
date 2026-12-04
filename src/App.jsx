@@ -47,6 +47,7 @@ import {
 import { checkForAppUpdate } from "./app-update.js";
 import { isValidStudentTelemetry } from "./telemetry-filter.js";
 import {
+  DEFAULT_TIMETABLE_BADGES,
   normalizeTimetableBadges,
   serializeTimetableBadges,
 } from "./timetable-badges.js";
@@ -55,6 +56,7 @@ import {
   popOrFallbackBackScreen,
   pushHistoryScreen,
 } from "./back-navigation.js";
+import { useBackOverlay } from "./hooks/useBackOverlay.js";
 
 const ProfileDetails = lazy(() => import("./screens/Profile.jsx"));
 const Calendar = lazy(() => import("./screens/Calendar.jsx"));
@@ -63,6 +65,7 @@ const HostelLeave = lazy(() => import("./screens/HostelLeave.jsx"));
 const Biometric = lazy(() => import("./screens/Biometric.jsx"));
 const CgpaCalculator = lazy(() => import("./screens/CgpaCalculator.jsx"));
 const ShareTimetable = lazy(() => import("./screens/ShareTimetable.jsx"));
+const NotesTodo = lazy(() => import("./screens/NotesTodo.jsx"));
 const AttendanceMatrix = lazy(() => import("./screens/AttendanceMatrix.jsx"));
 const QuickSyncModal = lazy(() => import("./components/QuickSyncModal.jsx"));
 const NAV = [
@@ -127,6 +130,10 @@ export default function App() {
     : data;
   const [quickSyncOpen, setQuickSyncOpen] = useState(false);
   const [quickSyncBusy, setQuickSyncBusy] = useState(false);
+  const [notesInitialCourse, setNotesInitialCourse] = useState("");
+  const [notesInitialTab, setNotesInitialTab] = useState("todo");
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  useBackOverlay(logoutConfirmOpen, () => setLogoutConfirmOpen(false));
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [pendingTarget, setPendingTarget] = useState(null);
   const [widgetStatus, setWidgetStatus] = useState("");
@@ -155,7 +162,7 @@ export default function App() {
         localStorage.getItem("vtopia_timetable_widget"),
       );
     } catch {
-      return ["attendance"];
+      return [...DEFAULT_TIMETABLE_BADGES];
     }
   });
   const handleWidgetChange = (widget) => {
@@ -180,8 +187,10 @@ export default function App() {
     "widget-customization",
     "theme-customization",
     "background-sync",
+    "notes-todo",
     "details",
     "proctor",
+    "credentials",
   ];
   const readyRef = useRef(false);
   readyRef.current = ready;
@@ -203,8 +212,12 @@ export default function App() {
     setScreen(nextScreen);
   }
 
-  function navigateTo(nextScreen) {
+  function navigateTo(nextScreen, options = {}) {
     const { screen: current, stack } = navRef.current;
+    if (nextScreen === "notes-todo") {
+      setNotesInitialCourse(options?.courseCode || "");
+      setNotesInitialTab(options?.tab || "todo");
+    }
     if (!nextScreen || nextScreen === current) return;
     if (nextScreen === "profile" && profilePages.includes(current)) {
       const profileIdx = stack.lastIndexOf("profile");
@@ -262,8 +275,10 @@ export default function App() {
       "widget-customization": { title: "Home timetable display" },
       "theme-customization": { title: "Appearance & Theme" },
       "background-sync": { title: "Background sync" },
+      "notes-todo": { title: "Notes & To-Do" },
       details: { title: "Student details" },
       proctor: { title: "Proctor information" },
+      credentials: { title: "Your Credentials" },
     }[screen] || NAV.find((page) => page.id === screen);
   useEffect(() => {
     document.title = showLoginGate
@@ -397,7 +412,8 @@ export default function App() {
           target === "overview" ||
           target === "exams" ||
           target === "marks" ||
-          target === "attendance"
+          target === "attendance" ||
+          target === "notes-todo"
         ) {
           setPendingTarget(target);
         }
@@ -416,6 +432,11 @@ export default function App() {
     if (pendingTarget === "exams") {
       navRef.current = { screen: "exams", stack: ["overview"] };
       setScreen("exams");
+    } else if (pendingTarget === "notes-todo") {
+      setNotesInitialCourse("");
+      setNotesInitialTab("todo");
+      navRef.current = { screen: "notes-todo", stack: ["profile"] };
+      setScreen("notes-todo");
     } else {
       resetNavigation(pendingTarget);
     }
@@ -611,6 +632,11 @@ export default function App() {
       previous.calendar
         ? { calendar: previous.calendar }
         : {}),
+      ...(!snapshot.biometric &&
+      previous?.semester?.id === snapshot.semester?.id &&
+      previous.biometric
+        ? { biometric: previous.biometric }
+        : {}),
     };
     dataRef.current = next;
     setData(next);
@@ -669,6 +695,41 @@ export default function App() {
     } catch {
       setNotice("Leave fetched, but could not be saved on this device.");
     }
+  }
+  async function receiveBiometric(biometric, semesterId) {
+    const current = dataRef.current;
+    if (!current) return;
+    if (
+      semesterId &&
+      current.semester?.id &&
+      current.semester.id !== semesterId
+    )
+      return;
+    const prevBio = current.biometric || {};
+    const mergedDays = {
+      ...(prevBio.days || {}),
+      ...(biometric?.days || {}),
+    };
+    const merged = {
+      fetchedAt: biometric?.fetchedAt || new Date().toISOString(),
+      available: Boolean(biometric?.available || prevBio.available),
+      notStartedYet: biometric?.notStartedYet ?? prevBio.notStartedYet,
+      ...(biometric?.message && !biometric?.available
+        ? { message: biometric.message }
+        : {}),
+      ...(biometric?.searchMeta
+        ? { searchMeta: biometric.searchMeta }
+        : prevBio.searchMeta
+          ? { searchMeta: prevBio.searchMeta }
+          : {}),
+      days: mergedDays,
+    };
+    const next = { ...current, biometric: merged };
+    dataRef.current = next;
+    setData(next);
+    try {
+      await saveCache(next);
+    } catch {}
   }
   async function refreshCalendar() {
     if (calendarBusy) return;
@@ -814,8 +875,10 @@ export default function App() {
               "widget-customization",
               "theme-customization",
               "background-sync",
+              "notes-todo",
               "details",
               "proctor",
+              "credentials",
             ].includes(screen) ? (
               <button
                 type="button"
@@ -914,7 +977,7 @@ export default function App() {
           <ScreenSkeleton cards={3} />
         ) : profilePages.includes(screen) ? (
           <div className="profile-screen">
-            {screen !== "share-timetable" ? (
+            {screen !== "share-timetable" && screen !== "notes-todo" ? (
               <Sync
                 online={online}
                 settings={screen === "settings"}
@@ -932,7 +995,7 @@ export default function App() {
                 onClear={forget}
               />
             ) : null}
-            {["profile", "courses", "exams", "widget-customization", "theme-customization", "background-sync", "details", "proctor", "settings"].includes(screen) ? (
+            {["profile", "courses", "exams", "widget-customization", "theme-customization", "background-sync", "details", "proctor", "credentials", "settings"].includes(screen) ? (
               <Suspense
                 fallback={<ScreenSkeleton cards={2} />}
               >
@@ -975,6 +1038,16 @@ export default function App() {
                   demoMode={demoMode}
                   onNavigate={navigateTo}
                   onBack={navigateBack}
+                />
+              </Suspense>
+            ) : null}
+            {screen === "notes-todo" ? (
+              <Suspense fallback={<ScreenSkeleton cards={2} />}>
+                <NotesTodo
+                  data={data}
+                  demoMode={demoMode}
+                  initialCourse={notesInitialCourse}
+                  initialTab={notesInitialTab}
                 />
               </Suspense>
             ) : null}
@@ -1112,6 +1185,26 @@ export default function App() {
             ) : null}
             {screen === "settings" ? (
               <>
+                {data || demoMode || sessionToken ? (
+                  <section
+                    className="settings-logout-section"
+                    aria-label="Account session"
+                  >
+                    <button
+                      type="button"
+                      className="settings-logout-btn"
+                      onClick={() => {
+                        void triggerLightHaptic();
+                        setLogoutConfirmOpen(true);
+                      }}
+                    >
+                      <strong>Log out</strong>
+                      <span className="settings-logout-arrow" aria-hidden="true">
+                        ›
+                      </span>
+                    </button>
+                  </section>
+                ) : null}
                 <footer className="author-credit">
                   <a
                     href="https://github.com/kailashp-27"
@@ -1144,8 +1237,12 @@ export default function App() {
             <Biometric
               online={online}
               token={sessionToken}
+              biometric={data?.biometric}
+              semesterId={data?.semester?.id}
               demoMode={demoMode}
               onSession={setSessionToken}
+              onBiometric={receiveBiometric}
+              onSync={() => navigateTo("profile")}
             />
           </Suspense>
         ) : screen === "calendar" ? (
@@ -1207,6 +1304,9 @@ export default function App() {
             <Overview
               data={categoryData}
               onNavigate={navigateTo}
+              onOpenNotes={(courseCode) =>
+                navigateTo("notes-todo", { courseCode, tab: "notes" })
+              }
               onCalculate={openCalculator}
               timetableWidget={timetableWidget}
             />
@@ -1248,10 +1348,14 @@ export default function App() {
           "settings",
           "overview",
           "details",
+          "credentials",
           "simulator",
           "share-timetable",
           "cgpa-calculator",
           "attendance-matrix",
+          "background-sync",
+          "hostel-leave",
+          "notes-todo",
         ].includes(screen) ? (
           <div className="semester-line">
             <span>{data.semester?.name || "Your semester"}</span>
@@ -1319,6 +1423,62 @@ export default function App() {
             }}
           />
         </Suspense>
+      ) : null}
+      {logoutConfirmOpen ? (
+        <div
+          className="semester-modal-portal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logout-confirm-title"
+        >
+          <div
+            className="semester-modal-backdrop"
+            onClick={() => setLogoutConfirmOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="semester-modal-box">
+            <div className="semester-modal-header">
+              <h2 id="logout-confirm-title">
+                {demoMode ? "Exit demo mode?" : "Log out?"}
+              </h2>
+              <button
+                type="button"
+                className="icon-button modal-close-btn"
+                onClick={() => setLogoutConfirmOpen(false)}
+                aria-label="Close dialog"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="semester-modal-body">
+              <p className="logout-confirm-copy">
+                {demoMode
+                  ? "Are you sure you want to exit demo mode and return to the sign-in screen?"
+                  : "Are you sure you want to log out from this device? Your saved login password and offline device data will be removed."}
+              </p>
+            </div>
+            <div className="semester-modal-actions">
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setLogoutConfirmOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button danger-solid"
+                onClick={() => {
+                  setLogoutConfirmOpen(false);
+                  void triggerLightHaptic();
+                  void forget();
+                }}
+              >
+                {demoMode ? "Exit demo" : "Log out"}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

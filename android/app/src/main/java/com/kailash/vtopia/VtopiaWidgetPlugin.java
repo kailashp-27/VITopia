@@ -2,24 +2,43 @@ package com.kailash.vtopia;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
 import androidx.core.app.ActivityCompat;
+import androidx.core.content.FileProvider;
 import androidx.core.content.pm.PackageInfoCompat;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import org.json.JSONObject;
 
-@CapacitorPlugin(name = "VtopiaWidget")
+@CapacitorPlugin(
+    name = "VtopiaWidget",
+    permissions = {
+        @Permission(alias = "camera", strings = { Manifest.permission.CAMERA })
+    }
+)
 public class VtopiaWidgetPlugin extends Plugin {
     private static WeakReference<VtopiaWidgetPlugin> activeInstance = new WeakReference<>(null);
 
@@ -156,6 +175,102 @@ public class VtopiaWidgetPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void requestCameraPermission(PluginCall call) {
+        if (getPermissionState("camera") == PermissionState.GRANTED) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        requestPermissionForAlias("camera", call, "cameraPermissionCallback");
+    }
+
+    @PermissionCallback
+    private void cameraPermissionCallback(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("granted", getPermissionState("camera") == PermissionState.GRANTED);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void saveQrImage(PluginCall call) {
+        String dataUrl = call.getString("dataUrl", "");
+        String rawName = call.getString("fileName", "vtopia_timetable_qr.png");
+        if (dataUrl == null || !dataUrl.contains(",")) {
+            call.reject("Invalid QR image data.");
+            return;
+        }
+        String safeName = rawName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (!safeName.toLowerCase().endsWith(".png")) {
+            safeName = safeName + ".png";
+        }
+        try {
+            String base64Part = dataUrl.substring(dataUrl.indexOf(',') + 1);
+            byte[] pngBytes = Base64.decode(base64Part, Base64.DEFAULT);
+            Context context = getContext();
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = context.getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Vtopia");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+
+                Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) {
+                    call.reject("Could not create Gallery entry.");
+                    return;
+                }
+                try (OutputStream os = resolver.openOutputStream(uri)) {
+                    if (os == null) {
+                        call.reject("Could not open Gallery stream.");
+                        return;
+                    }
+                    os.write(pngBytes);
+                }
+                values.clear();
+                values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                resolver.update(uri, values, null, null);
+
+                JSObject ret = new JSObject();
+                ret.put("saved", true);
+                ret.put("method", "gallery");
+                ret.put("location", "Pictures/Vtopia");
+                call.resolve(ret);
+                return;
+            }
+
+            File dir = new File(context.getCacheDir(), "shared_qr");
+            if (!dir.exists()) dir.mkdirs();
+            File outFile = new File(dir, safeName);
+            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                fos.write(pngBytes);
+            }
+            Uri contentUri = FileProvider.getUriForFile(
+                context,
+                context.getPackageName() + ".fileprovider",
+                outFile
+            );
+            Intent shareIntent = new Intent(Intent.ACTION_SEND);
+            shareIntent.setType("image/png");
+            shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            Intent chooser = Intent.createChooser(shareIntent, "Save or share QR code");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(chooser);
+
+            JSObject ret = new JSObject();
+            ret.put("saved", true);
+            ret.put("method", "share");
+            ret.put("location", "Share sheet");
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Could not save QR image.");
+        }
+    }
+
+    @PluginMethod
     public void saveBackgroundCredentials(PluginCall call) {
         Context context = getContext();
         String username = call.getString("username", "");
@@ -224,6 +339,73 @@ public class VtopiaWidgetPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("payload", payload);
         call.resolve(ret);
+    }
+
+    private PendingIntent todoReminderPendingIntent(Context context, String id, String text, String courseCode) {
+        Intent intent = new Intent(context, TodoReminderReceiver.class);
+        intent.putExtra(TodoReminderReceiver.EXTRA_TODO_ID, id);
+        intent.putExtra(TodoReminderReceiver.EXTRA_TODO_TEXT, text);
+        intent.putExtra(TodoReminderReceiver.EXTRA_TODO_COURSE, courseCode);
+        int reqCode = 20000 + Math.abs((id != null ? id : "todo").hashCode() % 40000);
+        return PendingIntent.getBroadcast(
+            context,
+            reqCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
+    @PluginMethod
+    public void scheduleTodoReminder(PluginCall call) {
+        Context context = getContext();
+        String id = call.getString("id", "");
+        String text = call.getString("text", "");
+        String courseCode = call.getString("courseCode", "");
+        long triggerAtMs = call.getLong("triggerAtMs", 0L);
+
+        JSObject ret = new JSObject();
+        if (context == null || id.isEmpty() || text.isEmpty() || triggerAtMs <= System.currentTimeMillis()) {
+            ret.put("scheduled", false);
+            call.resolve(ret);
+            return;
+        }
+
+        AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarmManager == null) {
+            ret.put("scheduled", false);
+            call.resolve(ret);
+            return;
+        }
+
+        PendingIntent pi = todoReminderPendingIntent(context, id, text, courseCode);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+        } else {
+            alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+        }
+
+        ret.put("scheduled", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void cancelTodoReminder(PluginCall call) {
+        Context context = getContext();
+        String id = call.getString("id", "");
+        if (context != null && !id.isEmpty()) {
+            AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (alarmManager != null) {
+                PendingIntent pi = todoReminderPendingIntent(context, id, "", "");
+                alarmManager.cancel(pi);
+            }
+        }
+        call.resolve();
     }
 
     private static JSObject toStatusObject(Context context) {

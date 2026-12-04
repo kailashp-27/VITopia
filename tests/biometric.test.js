@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import {
   BIOMETRIC_STATUS_GUIDE,
   biometricStatusInfo,
+  formatRelativeSyncTime,
   formatVtopBiometricDate,
 } from "../src/biometric-utils.js";
 import {
   biometricPagePath,
   extractBiometricSearch,
   fetchBiometricHistory,
+  fetchBiometricRange,
   parseBiometricHistory,
 } from "../lib/biometric.js";
 
@@ -17,19 +19,31 @@ test("formatVtopBiometricDate converts ISO, VTOP, and numeric dates cleanly", ()
   assert.equal(formatVtopBiometricDate("09-mar-2026"), "09-Mar-2026");
   assert.equal(formatVtopBiometricDate("09/12/2026"), "09-Dec-2026");
   assert.equal(formatVtopBiometricDate("invalid"), null);
+
+  const now = Date.UTC(2026, 11, 4, 8, 0, 0);
+  assert.equal(formatRelativeSyncTime(now - 20_000, now), "Synced just now");
+  assert.equal(formatRelativeSyncTime(now - 5 * 60_000, now), "Synced 5m ago");
+  assert.equal(formatRelativeSyncTime(now - 2 * 3600_000, now), "Synced 2h ago");
+  assert.equal(formatRelativeSyncTime(null, now), "");
 });
 
 test("biometricStatusInfo maps official manual statuses and falls back safely", () => {
-  assert.equal(BIOMETRIC_STATUS_GUIDE.length, 6);
+  assert.equal(BIOMETRIC_STATUS_GUIDE.length, 7);
   const posted = biometricStatusInfo("Posted");
   assert.equal(posted.tone, "good");
   assert.equal(posted.contactFaculty, false);
+
+  const late15 = biometricStatusInfo("Not Punched within first 15 minutes of the class");
+  assert.equal(late15.label, "Delayed Punch");
+  assert.equal(late15.tone, "warning");
+  assert.equal(late15.contactFaculty, false);
 
   const outside = biometricStatusInfo("Punched outside Attendance Hours");
   assert.equal(outside.tone, "warning");
   assert.equal(outside.contactFaculty, true);
 
   const beforeFaculty = biometricStatusInfo("Student Punched Before Faculty Punched");
+  assert.equal(beforeFaculty.label, "Early Punch");
   assert.equal(beforeFaculty.tone, "danger");
   assert.equal(beforeFaculty.contactFaculty, true);
 
@@ -88,6 +102,11 @@ test("parseBiometricHistory and fetchBiometricHistory parse punch tables and han
   assert.equal(live.records.length, 2);
   assert.equal(live.date, "09-Mar-2026");
 
+  const range = await fetchBiometricRange(client, ["2026-03-08", "2026-03-09"]);
+  assert.equal(range.available, true);
+  assert.equal(range.sourcePath, "academics/common/searchBiometricHistory");
+  assert.equal(range.days["2026-03-09"].records.length, 2);
+
   const inactiveClient = {
     authenticated: async () => "<p>Page not enabled yet</p>",
   };
@@ -95,4 +114,51 @@ test("parseBiometricHistory and fetchBiometricHistory parse punch tables and han
   assert.equal(inactive.available, false);
   assert.equal(inactive.notStartedYet, true);
   assert.deepEqual(inactive.records, []);
+});
+
+test("biometric handles onclick links and VTOP script ajaxCall search endpoints", async () => {
+  const onclickMenu = `<nav><a href="#" onclick="loadmydiv('academics/common/BiometricInfo')">Biometric Info</a></nav>`;
+  assert.equal(biometricPagePath(onclickMenu), "academics/common/BiometricInfo");
+
+  const ajaxFormHtml = `<div><h3>Biometric History</h3>
+    <input type="text" id="fromDate" placeholder="dd-MMM-yyyy" />
+    <button type="button" onclick="getBioData()">Search</button>
+    <script>
+      function getBioData() {
+        var params = "searchDate=" + $("#fromDate").val();
+        ajaxCall("/vtop/academics/common/biometricPunchList", params);
+      }
+    </script></div>`;
+
+  const rowHtml = `<table>
+    <tr><th>SLNo</th><th>Venue</th><th>Punch Time</th><th>Status</th></tr>
+    <tr><td>1</td><td>AB3-603</td><td>03-Dec-2026 10:48:12</td><td>Posted</td></tr>
+  </table>`;
+  const emptyHtml = `<p>No data available</p>`;
+
+  let contentCalls = 0;
+  const calledPaths = [];
+  const client = {
+    authenticated: async (path, payload) => {
+      calledPaths.push(path);
+      if (path === "content") {
+        contentCalls++;
+        return onclickMenu;
+      }
+      if (path === "academics/common/BiometricInfo") return ajaxFormHtml;
+      if (path === "academics/common/biometricPunchList") {
+        return payload.searchDate === "03-Dec-2026" ? rowHtml : emptyHtml;
+      }
+      return "";
+    },
+  };
+
+  const res = await fetchBiometricRange(client, ["2026-12-02", "2026-12-03"]);
+  assert.equal(res.available, true);
+  assert.equal(contentCalls, 0);
+  assert.equal(res.sourcePath, "academics/common/biometricPunchList");
+  assert.equal(res.days["2026-12-03"].records.length, 1);
+  assert.equal(res.days["2026-12-03"].records[0].status, "Posted");
+  assert.deepEqual(res.days["2026-12-02"].records, []);
+  assert.ok(calledPaths.includes("academics/common/biometricPunchList"));
 });

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildAttendanceMatrix,
+  buildOverallAttendanceCourse,
   courseStatusSummary,
 } from "../src/attendance-matrix.js";
 
@@ -55,4 +56,19 @@ test("buildAttendanceMatrix builds 6x6 attend/absent grid with accurate percenta
   assert.equal(bestCell.total, 31);
   assert.equal(bestCell.marginLabel, "(+5)");
   assert.equal(bestCell.tier, "good");
+});
+
+test("buildOverallAttendanceCourse aggregates attended and total for +5/-5 overall grid", () => {
+  const overall = buildOverallAttendanceCourse([
+    { code: "CSE1", attended: 20, total: 25 },
+    { code: "CSE2", attended: 15, total: 20 },
+  ]);
+  assert.equal(overall.code, "OVERALL");
+  assert.equal(overall.attended, 35);
+  assert.equal(overall.total, 45);
+  const rows = buildAttendanceMatrix(overall, { maxAttend: 5, maxMiss: 5 });
+  assert.equal(rows[0].cells[0].attended, 35);
+  assert.equal(rows[0].cells[0].total, 45);
+  assert.equal(rows[5].cells[5].attended, 40);
+  assert.equal(rows[5].cells[5].total, 55);
 });
