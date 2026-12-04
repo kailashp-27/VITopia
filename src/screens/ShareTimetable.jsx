@@ -128,6 +128,8 @@ export default function ShareTimetable({
   const animFrameRef = useRef(null);
   const lastScanAtRef = useRef(0);
   const scanningLockRef = useRef(false);
+  const scanPassCountRef = useRef(0);
+  const barcodeDetectorRef = useRef(null);
   const cameraSessionRef = useRef(0);
   const [cameraActive, setCameraActive] = useState(false);
 
@@ -210,20 +212,61 @@ export default function ShareTimetable({
     return () => clearTimeout(timer);
   }, [showAddModal, addMode]);
 
-  const decodeQrFromCanvas = async (canvas) => {
-    if (typeof window !== "undefined" && typeof window.BarcodeDetector === "function") {
+  const getBarcodeDetector = () => {
+    if (typeof window === "undefined" || typeof window.BarcodeDetector !== "function") {
+      return null;
+    }
+    if (!barcodeDetectorRef.current) {
       try {
-        const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
-        const hits = await detector.detect(canvas);
-        const match = hits.find((h) => h?.rawValue);
-        if (match?.rawValue) return match.rawValue;
-      } catch {}
+        barcodeDetectorRef.current = new window.BarcodeDetector({
+          formats: ["qr_code"],
+        });
+      } catch {
+        return null;
+      }
+    }
+    return barcodeDetectorRef.current;
+  };
+
+  const applyAdaptiveBinarize = (ctx, w, h) => {
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    let sum = 0;
+    const pixels = d.length / 4;
+    for (let i = 0; i < d.length; i += 16) {
+      sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    }
+    const avg = sum / Math.max(1, Math.ceil(pixels / 4));
+    const threshold = Math.min(190, Math.max(85, Math.round(avg * 0.94)));
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      const bin = lum > threshold ? 255 : 0;
+      d[i] = bin;
+      d[i + 1] = bin;
+      d[i + 2] = bin;
+    }
+    ctx.putImageData(imgData, 0, 0);
+  };
+
+  const decodeQrFromCanvas = async (
+    canvas,
+    { allowInvert = false, skipBarcodeDetector = false } = {},
+  ) => {
+    if (!skipBarcodeDetector) {
+      const detector = getBarcodeDetector();
+      if (detector) {
+        try {
+          const hits = await detector.detect(canvas);
+          const match = hits.find((h) => h?.rawValue);
+          if (match?.rawValue) return match.rawValue;
+        } catch {}
+      }
     }
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return null;
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const code = jsQR(imageData.data, imageData.width, imageData.height, {
-      inversionAttempts: "attemptBoth",
+      inversionAttempts: allowInvert ? "attemptBoth" : "dontInvert",
     });
     return code?.data || null;
   };
@@ -258,6 +301,14 @@ export default function ShareTimetable({
         {
           video: {
             facingMode: { ideal: "environment" },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+          audio: false,
+        },
+        {
+          video: {
+            facingMode: { ideal: "environment" },
             width: { ideal: 1280 },
             height: { ideal: 720 },
           },
@@ -281,6 +332,12 @@ export default function ShareTimetable({
         return;
       }
       streamRef.current = stream;
+      const track = stream.getVideoTracks?.()?.[0];
+      if (track?.applyConstraints) {
+        void track
+          .applyConstraints({ advanced: [{ focusMode: "continuous" }] })
+          .catch(() => {});
+      }
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         videoRef.current.setAttribute("playsinline", "true");
@@ -289,6 +346,7 @@ export default function ShareTimetable({
         if (sessionId !== cameraSessionRef.current) return;
         setCameraActive(true);
         lastScanAtRef.current = 0;
+        scanPassCountRef.current = 0;
         requestScanFrame();
       }
     } catch (err) {
@@ -305,6 +363,65 @@ export default function ShareTimetable({
     animFrameRef.current = requestAnimationFrame(scanVideoFrame);
   };
 
+  const decodeLiveFrame = async (video, canvas, passIndex) => {
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+
+    // Pass 1: High-detail center ROI matching the on-screen scan frame
+    const minSide = Math.min(vw, vh);
+    const roiSize = Math.max(120, Math.round(minSide * 0.72));
+    const sx = Math.max(0, Math.round((vw - roiSize) / 2));
+    const sy = Math.max(0, Math.round((vh - roiSize) / 2));
+    const roiOut = Math.min(720, Math.max(480, roiSize));
+    canvas.width = roiOut;
+    canvas.height = roiOut;
+    ctx.drawImage(video, sx, sy, roiSize, roiSize, 0, 0, roiOut, roiOut);
+
+    let decoded = await decodeQrFromCanvas(canvas, {
+      allowInvert: passIndex % 3 === 0,
+    });
+    if (decoded) return decoded;
+
+    // Pass 2 (every 2nd tick): Adaptive contrast-stretched center crop for backlit screen glare
+    if (passIndex % 2 === 1) {
+      applyAdaptiveBinarize(ctx, roiOut, roiOut);
+      decoded = await decodeQrFromCanvas(canvas, {
+        allowInvert: true,
+        skipBarcodeDetector: true,
+      });
+      if (decoded) return decoded;
+    }
+
+    // Pass 3 (every 3rd tick): Full frame (for off-center/distant QR) or mirrored crop (for mirrored webcams)
+    if (passIndex % 3 === 2) {
+      const fullScale = Math.min(1, 960 / Math.max(vw, vh));
+      const fw = Math.max(1, Math.round(vw * fullScale));
+      const fh = Math.max(1, Math.round(vh * fullScale));
+      canvas.width = fw;
+      canvas.height = fh;
+      ctx.drawImage(video, 0, 0, fw, fh);
+      decoded = await decodeQrFromCanvas(canvas, { allowInvert: false });
+      if (decoded) return decoded;
+    } else if (passIndex % 6 === 4) {
+      canvas.width = roiOut;
+      canvas.height = roiOut;
+      ctx.save();
+      ctx.translate(roiOut, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, sx, sy, roiSize, roiSize, 0, 0, roiOut, roiOut);
+      ctx.restore();
+      decoded = await decodeQrFromCanvas(canvas, {
+        allowInvert: true,
+        skipBarcodeDetector: true,
+      });
+      if (decoded) return decoded;
+    }
+
+    return null;
+  };
+
   const scanVideoFrame = () => {
     const video = videoRef.current;
     const canvas = scanCanvasRef.current;
@@ -316,24 +433,22 @@ export default function ShareTimetable({
       video.videoWidth > 0 &&
       video.videoHeight > 0 &&
       !scanningLockRef.current &&
-      now - lastScanAtRef.current >= 130
+      now - lastScanAtRef.current >= 110
     ) {
       lastScanAtRef.current = now;
       scanningLockRef.current = true;
-      const maxDim = 720;
-      const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
-      const w = Math.max(1, Math.round(video.videoWidth * scale));
-      const h = Math.max(1, Math.round(video.videoHeight * scale));
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(video, 0, 0, w, h);
+      const passIndex = scanPassCountRef.current++;
 
-      void decodeQrFromCanvas(canvas)
+      void decodeLiveFrame(video, canvas, passIndex)
         .then((decodedText) => {
+          if (decodedText && handleImportCode(decodedText)) {
+            return;
+          }
           if (decodedText) {
-            handleImportCode(decodedText);
-          } else if (streamRef.current) {
+            // Brief cooldown after showing validation error (e.g., own QR or non-Vtopia QR)
+            lastScanAtRef.current = performance.now() + 1200;
+          }
+          if (streamRef.current) {
             scanningLockRef.current = false;
             requestScanFrame();
           }
@@ -374,7 +489,17 @@ export default function ShareTimetable({
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
-        const tryDetect = async (w, h, sx = 0, sy = 0, sw = img.width, sh = img.height, sharpen = false) => {
+        const tryDetect = async (
+          w,
+          h,
+          sx = 0,
+          sy = 0,
+          sw = img.width,
+          sh = img.height,
+          sharpen = false,
+          allowInvert = false,
+          detectorOnly = false,
+        ) => {
           canvas.width = w;
           canvas.height = h;
           ctx.fillStyle = "#ffffff";
@@ -382,61 +507,98 @@ export default function ShareTimetable({
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = "high";
           ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
-          if (sharpen) {
-            const imgData = ctx.getImageData(0, 0, w, h);
-            const d = imgData.data;
-            for (let idx = 0; idx < d.length; idx += 4) {
-              const lum = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
-              const bin = lum > 140 ? 255 : 0;
-              d[idx] = bin;
-              d[idx + 1] = bin;
-              d[idx + 2] = bin;
+          if (detectorOnly) {
+            const detector = getBarcodeDetector();
+            if (!detector) return null;
+            try {
+              const hits = await detector.detect(canvas);
+              return hits.find((hit) => hit?.rawValue)?.rawValue || null;
+            } catch {
+              return null;
             }
-            ctx.putImageData(imgData, 0, 0);
           }
-          return decodeQrFromCanvas(canvas);
+          if (sharpen) {
+            applyAdaptiveBinarize(ctx, w, h);
+          }
+          return decodeQrFromCanvas(canvas, { allowInvert });
         };
+
+        const yieldFrame = () => new Promise((resolve) => setTimeout(resolve, 0));
 
         let found = null;
         const iw = img.naturalWidth || img.width;
         const ih = img.naturalHeight || img.height;
         const maxSide = Math.max(iw, ih);
 
-        // 1. Scan full resolution first (no lossy shrinking on phone screenshots), then bounded passes
-        const fullScale = maxSide > 2200 ? 2200 / maxSide : 1;
+        // 1. Hardware BarcodeDetector pass first (sub-50ms)
+        const fastScale = maxSide > 1600 ? 1600 / maxSide : 1;
         found = await tryDetect(
-          Math.max(1, Math.round(iw * fullScale)),
-          Math.max(1, Math.round(ih * fullScale)),
+          Math.max(1, Math.round(iw * fastScale)),
+          Math.max(1, Math.round(ih * fastScale)),
+          0,
+          0,
+          iw,
+          ih,
+          false,
+          false,
+          true,
         );
+
+        // 2. Fast medium-resolution jsQR passes before heavy full-resolution scan
         if (!found) {
-          for (const cap of [1600, 1100, 800]) {
+          for (const cap of [1000, 1400, 720]) {
+            await yieldFrame();
             const scale = Math.min(1, cap / maxSide);
-            const w = Math.max(1, Math.round(iw * scale));
-            const h = Math.max(1, Math.round(ih * scale));
-            found = await tryDetect(w, h);
+            found = await tryDetect(
+              Math.max(1, Math.round(iw * scale)),
+              Math.max(1, Math.round(ih * scale)),
+              0,
+              0,
+              iw,
+              ih,
+              false,
+              false,
+            );
             if (found) break;
           }
         }
-        // 2. Try modal/center crops (for full phone screenshots with dark backdrop) + contrast stretch
+
+        // 3. Center-crop + adaptive contrast passes for phone screenshots with dark modal backdrops
         if (!found) {
           const minSide = Math.min(iw, ih);
           const cropConfigs = [
-            { size: Math.round(minSide * 0.9), cy: 0.5 },
-            { size: Math.round(minSide * 0.72), cy: 0.5 },
-            { size: Math.round(minSide * 0.52), cy: 0.48 },
+            { size: Math.round(minSide * 0.85), cy: 0.5 },
+            { size: Math.round(minSide * 0.65), cy: 0.48 },
             { size: Math.round(minSide * 0.78), cy: 0.42 },
             { size: Math.round(minSide * 0.78), cy: 0.58 },
           ];
           for (const cfg of cropConfigs) {
+            await yieldFrame();
             const cropSize = Math.max(120, cfg.size);
             const sx = Math.max(0, Math.round((iw - cropSize) / 2));
             const sy = Math.max(0, Math.min(ih - cropSize, Math.round(ih * cfg.cy - cropSize / 2)));
-            const outSize = Math.min(1100, Math.max(800, cropSize));
+            const outSize = Math.min(960, Math.max(640, cropSize));
             found =
-              (await tryDetect(outSize, outSize, sx, sy, cropSize, cropSize, false)) ||
-              (await tryDetect(outSize, outSize, sx, sy, cropSize, cropSize, true));
+              (await tryDetect(outSize, outSize, sx, sy, cropSize, cropSize, false, true)) ||
+              (await tryDetect(outSize, outSize, sx, sy, cropSize, cropSize, true, true));
             if (found) break;
           }
+        }
+
+        // 4. Full-res fallback for very high-density images
+        if (!found && maxSide > 1400) {
+          await yieldFrame();
+          const fullScale = maxSide > 2200 ? 2200 / maxSide : 1;
+          found = await tryDetect(
+            Math.max(1, Math.round(iw * fullScale)),
+            Math.max(1, Math.round(ih * fullScale)),
+            0,
+            0,
+            iw,
+            ih,
+            false,
+            true,
+          );
         }
 
         if (found) {
@@ -461,7 +623,7 @@ export default function ShareTimetable({
         type: "error",
         text: "Invalid or empty timetable code. Make sure your friend has synced their VTOP timetable first.",
       });
-      return;
+      return false;
     }
 
     // Prevent importing one's own timetable accidentally
@@ -474,7 +636,7 @@ export default function ShareTimetable({
         type: "error",
         text: "That’s your own timetable! Share it with a friend or scan your friend’s QR code.",
       });
-      return;
+      return false;
     }
 
     stopCamera();
@@ -490,6 +652,7 @@ export default function ShareTimetable({
     setPasteInput("");
     setShowAddModal(false);
     setStatusAlert(null);
+    return true;
   };
 
   const handleCopyCode = async () => {

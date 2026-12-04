@@ -132,7 +132,7 @@ export async function pingTelemetry(nameOrPayload, maybeRegNo) {
         name: payload.name.trim(),
         regNo: (payload.regNo || "").trim(),
         isApp: Boolean(payload.isApp),
-        version: payload.version || "1.3.0",
+        version: payload.version || "1.4.0",
       }),
       cache: "no-store",
     });

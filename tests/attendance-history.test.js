@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  parseAttendanceDetailEndpoint,
   parseAttendanceDetails,
   parseODDetails,
   parseODReferences,
@@ -333,5 +334,122 @@ test("findNextCourseClasses finds next 3 upcoming classes respecting time and pr
   assert.equal(simulated.hasChanges, true);
   assert.equal(simulated.attended, 26);
   assert.equal(simulated.total, 35);
-  assert.ok(simulated.diff < 0);
+  assert.equal(simulated.diff < 0, true);
+});
+
+test("parseAttendanceDetailEndpoint discovers script URL and fetchOverview isolates failing or empty courses", async () => {
+  const menuScriptHtml = `<script>
+    function callStudentAttendanceDetailDisplay(semesterSubId, registerNumber, courseId, courseType) {
+      var url = "/vtop/academics/common/StudentAttendanceDetailDisplay";
+      ajaxCall(url, "semesterSubId=" + semesterSubId);
+    }
+  </script>`;
+  assert.equal(
+    parseAttendanceDetailEndpoint(menuScriptHtml),
+    "academics/common/StudentAttendanceDetailDisplay",
+  );
+
+  const client = {
+    authenticated: async (path, payload) => {
+      if (path === "academics/common/StudentAttendance") return menuScriptHtml;
+      if (path === "processViewStudentAttendance") {
+        return `<table id="AttendanceDetailDataTable">
+          <tr>
+            <td>BCSE309L - Cryptography and Network Security - Theory Only</td>
+            <td>CH2026270100100 - B1+TB1 - AB3-101</td>
+            <td><a onclick="callStudentAttendanceDetailDisplay('CH20262701','24BRS1396','CH_BCSE309L_00100','TH')">View</a></td>
+          </tr>
+          <tr>
+            <td>BCSE399J - Project - Lab Only</td>
+            <td>CH2026270100200 - P1 - AB3-102</td>
+            <td><a onclick="callStudentAttendanceDetailDisplay('CH20262701','24BRS1396','CH_BCSE399J_00100','LO')">View</a></td>
+          </tr>
+        </table>`;
+      }
+      if (path === "academics/common/StudentAttendanceDetailDisplay") {
+        if (payload.courseId === "CH_BCSE309L_00100") {
+          return `<table id="StudentAttendanceDetailDataTable">
+            <tfoot><tr><td>Total</td><td>Present : 2</td></tr></tfoot>
+            <tr><th>Date</th><th>Slot</th><th>Day / Time</th><th>Status</th></tr>
+            <tr><td>02-12-2026</td><td>B1</td><td>WED / 08:55-09:45</td><td>Present</td></tr>
+            <tr><td>04-12-2026</td><td>TB1</td><td>FRI / 09:50-10:40</td><td>Present</td></tr>
+          </table>`;
+        }
+        return `<div class="alert">No Record(s) Found</div>`;
+      }
+      return "";
+    },
+  };
+
+  const overview = await fetchOverview(client, "CH20262701");
+  assert.equal(overview.attendanceHistory.available, true);
+  assert.equal(
+    overview.attendanceHistory.byCourse["BCSE309L::B1+TB1"].records.length,
+    2,
+  );
+  assert.equal(
+    overview.attendanceHistory.byCourse["BCSE399J::P1"].records.length,
+    0,
+  );
+  assert.equal(overview.ods.available, true);
+});
+
+test("parseAttendanceDetails handles exact VTOP 'Yet to post.' modal and two-table Present detail modal", () => {
+  const yetToPostHtml = `
+    <table class="table">
+      <tr>
+        <th>Class Group</th><th>Course Detail</th><th>Class Detail</th>
+        <th>Faculty Detail</th><th>Registered Date &amp; Time</th>
+        <th>Attendance Date / Type</th><th>Attendance Status</th><th>Debar Status</th>
+      </tr>
+      <tr>
+        <td>General (Semester)</td>
+        <td>BSTS302P - Advanced Competitive Coding - II - Soft Skill</td>
+        <td>CH2026270500091 - F1+TF1 - AB3-603</td>
+        <td>FACE (APT) - ACAD</td>
+        <td>31-10-2026 16:18:14</td>
+        <td>01-11-2026 / Manual</td>
+        <td>-</td>
+        <td>-</td>
+      </tr>
+    </table>
+    <p class="text-danger">Yet to post.</p>
+  `;
+  const emptyDetail = parseAttendanceDetails(yetToPostHtml);
+  assert.equal(emptyDetail.entries, 0);
+  assert.equal(emptyDetail.recorded, 0);
+  assert.equal(emptyDetail.hours, 0);
+  assert.deepEqual(emptyDetail.records, []);
+
+  const postedHtml = `
+    <table class="table">
+      <tr>
+        <th>Class Group</th><th>Course Detail</th><th>Class Detail</th>
+        <th>Faculty Detail</th><th>Registered Date &amp; Time</th>
+        <th>Attendance Date / Type</th><th>Attendance Status</th><th>Debar Status</th>
+      </tr>
+      <tr>
+        <td>General (Semester)</td>
+        <td>BCSE309L - Cryptography and Network Security - Theory Only</td>
+        <td>CH2026270501865 - D1+TD1 - AB3 603</td>
+        <td>KARTHIKA S K - SCOPE</td>
+        <td>31-10-2026 16:05:51</td>
+        <td>01-11-2026 / Biometric</td>
+        <td>Present : 2 Absent : 0 Attended : 2 Total Class : 2 Percentage : 100%</td>
+        <td>-</td>
+      </tr>
+    </table>
+    <table class="table">
+      <tr><th>Sl.No.</th><th>Date</th><th>Slot</th><th>Day / Time</th><th>Status</th></tr>
+      <tr><td>1</td><td>03-12-2026</td><td>D1</td><td>THU / 08:00-08:50</td><td>Present</td></tr>
+      <tr><td>2</td><td>02-12-2026</td><td>TD1</td><td>WED / 10:45-11:35</td><td>Present</td></tr>
+    </table>
+  `;
+  const posted = parseAttendanceDetails(postedHtml);
+  assert.equal(posted.recorded, 2);
+  assert.equal(posted.entries, 0);
+  assert.equal(posted.records[0].date, "03-12-2026");
+  assert.equal(posted.records[0].slot, "D1");
+  assert.equal(posted.records[1].date, "02-12-2026");
+  assert.equal(posted.records[1].slot, "TD1");
 });

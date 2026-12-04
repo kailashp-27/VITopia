@@ -384,7 +384,7 @@ export function useVtopSync({
             name: studentName,
             regNo: studentRegNo,
             isApp: isCapacitorNative(),
-            version: "1.3.0",
+            version: "1.4.0",
           });
         }
         if (extra.token) {

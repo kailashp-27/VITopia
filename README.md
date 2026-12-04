@@ -1,18 +1,23 @@
-# Vtopia (v1.2.0)
+# Vtopia (v1.4.0)
 
 A modern, device-first VTOP companion for **VIT Chennai**, featuring an AMOLED Black & Velvet Noir theme engine, phone navigation, and client-side privacy. Built with React + Vite, Node.js Vercel Functions, Cheerio parsers, an IndexedDB academic cache, and optional encrypted on-device login storage. No server database required.
 
+📲 **[Download Latest Android APK](https://github.com/kailashp-27/VITopia/releases/latest)**
+
 ---
 
-## What's New in v1.2.0
+## What's New in v1.4.0
 
-- 🏡 **Direct Hostel Leave Application**: Apply for hostel leave directly to the VTOP portal from within Vtopia. Includes all VTOP leave types (*Home Town*, *Outing*, *Emergency Leave*, *Local Guardian*, *Vacations*, *Official Leaves*), auto-populated Proctor banner, native calendar and clock pickers, quick reason presets (*Visiting home*, *Movie*, *College event*), and live *Leave Status* & *Leave History* tabs.
-- 📊 **Attendance Matrix**: Interactive 6×6 projection grid (*Absent ↓ / Attend →*) for every course. Instantly see your exact percentage and attendance margin across future class scenarios, color-coded by safety tiers (*Safe*, *Borderline*, *At risk*) with tap-to-inspect breakdowns.
-- ⏰ **Course Next 3 Classes Simulator**: Mini agenda inside individual course cards showing the next 3 upcoming classes based on real-time schedule, with one-tap Present/Absent simulation.
-- 🎯 **Focused Overview Schedule**: Only the ongoing class (`Now`) is highlighted on the daily schedule; upcoming classes remain clean and distraction-free.
-- 🎨 **Expanded Theme Engine**: 10 themes including AMOLED Pure Black, Velvet Noir, Neon Cyberpunk, Forest Night, Crimson Red-Black, Mocha Brown, and 4 clean light palettes.
-- ⚡ **Enhanced Captcha Solver**: Upgraded sub-pixel offset alignment and multi-threshold contrast search for significantly higher first-attempt accuracy.
-- 📲 **In-App APK Updater**: Automatic update detection in Settings that alerts installed Android app users when a new APK release is published on GitHub with one-tap updates.
+- 📝 **Notes & To-Do with Reminders**: Course-linked and general notes/tasks stored per account on Profile (with a pending task badge), quick due-date chips, overdue/today highlights, and scheduled Android APK reminder notifications.
+- 🔐 **Your Credentials Viewer**: View VTOP portal credentials (`Account`, `Username`, `Default Credentials`, `URL`) inside *Profile → Student Details* with masked-by-default reveal toggles.
+- 📊 **Overall Attendance Matrix Default**: Opens directly on *Overall* attendance (`+5 / -5` projection grid) while still letting you switch to any individual subject.
+- 🔄 **Cleaner Account & Sync Controls**: Supports one-time sync without forcing saved login, and adds a dedicated confirmed **Log out** button in Settings.
+- 📅 **Reliable Date-Wise Attendance & Biometric Fixes**: Handles unposted `Yet to post.` course modals cleanly without dropping other subjects' attendance dates or OD hours, plus improved Friend Timetable QR scanning/upload speed.
+
+### Earlier in v1.3.0 & v1.2.0
+
+- **Background Sync & Live Notifications (v1.3.0)**: Android 12h/24h WorkManager background sync with new-marks notifications, Classroom Face Biometric history, OD remarks, and configurable Home timetable badges.
+- **Hostel Leave, Themes & In-App Updater (v1.2.0)**: Direct Hostel Leave submission, Attendance Matrix, Next 3 Classes mini-simulator, 10 themes, and GitHub Releases in-app APK updater.
 
 ---
 
@@ -34,7 +39,7 @@ npm test
 npm run build
 ```
 
-- `npm test`: Runs all 110 automated unit tests (attendance bounds, parsers, token auth, captcha solver, calendar day orders, hostel leave, and back-navigation).
+- `npm test`: Runs all 130 automated unit tests (attendance bounds, parsers, token auth, captcha solver, calendar day orders, hostel leave, notes/to-do reminders, and back-navigation).
 - `npm run build`: Generates optimized production client bundles in `dist/`.
 
 ---

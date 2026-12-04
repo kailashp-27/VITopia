@@ -1,6 +1,6 @@
 {
-  "versionCode": 5,
-  "versionName": "1.3.0",
+  "versionCode": 6,
+  "versionName": "1.4.0",
   "downloadUrl": "https://github.com/kailashp-27/VITopia/releases/latest",
-  "releaseNotes": "Android 12h/24h background sync with new marks alerts & live sync notifications, Classroom Face Biometric Info, OD remarks, Home timetable multi-badge display & lab borders, and captcha/attendance fixes."
+  "releaseNotes": "Notes & To-Do with Android reminder notifications, Your Credentials in Student Details, Overall Attendance Matrix default, Friend Timetable sharing, one-time sync & confirmed Log out, plus VTOP date-wise attendance fixes."
 }

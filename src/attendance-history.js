@@ -65,9 +65,13 @@ export function findCourseHistory(course, attendanceHistory) {
 
   if (sameCode.length > 1) {
     const courseIsLab = /lab/i.test(course.type || "");
-    const match = sameCode.find(
-      (e) => /^L\d/i.test(normalizeSlot(e.slot)) === courseIsLab,
-    );
+    const match = sameCode.find((e) => {
+      if (e.courseType) {
+        const entryIsLab = /^(?:LO|ELA|LAB)$/i.test(String(e.courseType).trim());
+        return entryIsLab === courseIsLab;
+      }
+      return /^L\d/i.test(normalizeSlot(e.slot)) === courseIsLab;
+    });
     if (match) return match;
   }
 
