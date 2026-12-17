@@ -142,7 +142,7 @@ test("semester parser excludes unrelated dropdowns and placeholder values", () =
 });
 
 test("VtopClient.semesters appends archived marks-backed semesters without un-enrolled tracks and fetches marks cleanly", async () => {
-  const { VtopClient } = await import("../lib/vtop.js");
+  const { VtopClient, sortSemestersNewestFirst } = await import("../lib/vtop.js");
   const marksTable = (code) => `
     <div id="fixedTableContainer">
       <table>
@@ -157,7 +157,11 @@ test("VtopClient.semesters appends archived marks-backed semesters without un-en
   client.authenticated = async (path, payload = {}) => {
     calls.push([path, payload.semesterSubId || ""]);
     if (path === "academics/common/StudentTimeTableChn") {
-      return `<select id="semesterSubId"><option value="WIN26">Winter Semester 2026-27</option></select>`;
+      return `<select id="semesterSubId">
+        <option value="WIN26">Winter Semester 2026-27</option>
+        <option value="WIN25">Winter Semester 2025-26</option>
+        <option value="FALL25">Fall Semester 2025-26</option>
+      </select>`;
     }
     if (path === "examinations/StudentMarkView") {
       return `<select id="semesterSubId">
@@ -184,7 +188,20 @@ test("VtopClient.semesters appends archived marks-backed semesters without un-en
   assert.deepEqual(sems, [
     { id: "WIN26", name: "Winter Semester 2026-27" },
     { id: "FALL26", name: "Fall Semester 2026-27" },
+    { id: "WIN25", name: "Winter Semester 2025-26" },
+    { id: "FALL25", name: "Fall Semester 2025-26" },
   ]);
+
+  assert.deepEqual(
+    sortSemestersNewestFirst([
+      { id: "1", name: "Winter Semester 2026-27" },
+      { id: "2", name: "Fall Semester 2024-25" },
+      { id: "3", name: "Summer Semester 2025-26" },
+      { id: "4", name: "Fall Semester 2026-27" },
+      { id: "5", name: "Winter Semester 2025-26" },
+    ]).map((s) => s.id),
+    ["1", "4", "3", "5", "2"],
+  );
 
   const fastCheck = await client.semesters({ targetSemesterId: "WIN26" });
   assert.equal(fastCheck[0].id, "WIN26");
