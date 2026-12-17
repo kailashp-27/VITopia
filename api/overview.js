@@ -12,7 +12,9 @@ export default async function handler(req, res) {
     const session = unsealSession(body?.token);
     validateOverviewSemester(body, session);
     const client = new VtopClient(session);
-    const semesters = await client.semesters();
+    const semesters = await client.semesters({
+      targetSemesterId: body.semesterId,
+    });
     if (!semesters.some((semester) => semester.id === body.semesterId))
       throw new AppError(
         "INVALID_SEMESTER",

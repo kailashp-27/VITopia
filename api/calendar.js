@@ -33,7 +33,9 @@ export default async function handler(req, res) {
     )
       throw new AppError("INVALID_SEMESTER", "Select a valid semester.");
     const client = new VtopClient(session);
-    const semesters = await client.semesters();
+    const semesters = await client.semesters({
+      targetSemesterId: body.semesterId,
+    });
     if (!semesters.some((semester) => semester.id === body.semesterId))
       throw new AppError(
         "INVALID_SEMESTER",

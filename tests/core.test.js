@@ -140,3 +140,57 @@ test("semester parser excludes unrelated dropdowns and placeholder values", () =
     [{ id: "CH2026001", name: "Fall 2026" }],
   );
 });
+
+test("VtopClient.semesters appends archived marks-backed semesters without un-enrolled tracks and fetches marks cleanly", async () => {
+  const { VtopClient } = await import("../lib/vtop.js");
+  const marksTable = (code) => `
+    <div id="fixedTableContainer">
+      <table>
+        <tr><th>Course Code</th><th>Course Title</th><th>Course Type</th></tr>
+        <tr><td>${code}</td><td>Sample Course</td><td>Theory Only</td></tr>
+        <tr><td colspan="3"><table><tr><th>Component</th><th>Max</th><th>Scored</th></tr><tr><td>CAT1</td><td>50</td><td>45</td></tr></table></td></tr>
+      </table>
+    </div>
+  `;
+  const calls = [];
+  const client = new VtopClient({ authorizedID: "24BRS1382", csrf: "tok" });
+  client.authenticated = async (path, payload = {}) => {
+    calls.push([path, payload.semesterSubId || ""]);
+    if (path === "academics/common/StudentTimeTableChn") {
+      return `<select id="semesterSubId"><option value="WIN26">Winter Semester 2026-27</option></select>`;
+    }
+    if (path === "examinations/StudentMarkView") {
+      return `<select id="semesterSubId">
+        <option value="WIN26">Winter Semester 2026-27</option>
+        <option value="FALL_IND26">Fall Semester (Industry) 2026-27</option>
+        <option value="FALL26">Fall Semester 2026-27</option>
+        <option value="LLM25">Winter Semester LLM 2025-26</option>
+        <option value="SUM25">Summer Semester 2025-26</option>
+      </select>`;
+    }
+    if (path === "examinations/doStudentMarkView") {
+      return payload.semesterSubId === "FALL26"
+        ? marksTable("BCSE302L")
+        : "<p>No records found</p>";
+    }
+    if (path === "academics/common/StudentAttendance") return "";
+    if (path === "processViewStudentAttendance") {
+      throw new Error("Unavailable for archived semester");
+    }
+    return "";
+  };
+
+  const sems = await client.semesters();
+  assert.deepEqual(sems, [
+    { id: "WIN26", name: "Winter Semester 2026-27" },
+    { id: "FALL26", name: "Fall Semester 2026-27" },
+  ]);
+
+  const fastCheck = await client.semesters({ targetSemesterId: "WIN26" });
+  assert.equal(fastCheck[0].id, "WIN26");
+
+  const data = await client.fetchData(sems[1], () => {});
+  assert.deepEqual(data.attendance, []);
+  assert.equal(data.marks.length, 1);
+  assert.equal(data.marks[0].code, "BCSE302L");
+});
