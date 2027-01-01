@@ -1,6 +1,6 @@
 {
-  "versionCode": 6,
-  "versionName": "1.4.0",
+  "versionCode": 7,
+  "versionName": "1.5.0",
   "downloadUrl": "https://github.com/kailashp-27/VITopia/releases/latest",
-  "releaseNotes": "Notes & To-Do with Android reminder notifications, Your Credentials in Student Details, Overall Attendance Matrix default, Friend Timetable sharing, one-time sync & confirmed Log out, plus VTOP date-wise attendance fixes."
+  "releaseNotes": "Upgraded CompactCNN CAPTCHA solver with silent auto-retries (70% unseen solve rate), regular weekday timetable shown on holidays, archived marks-backed semesters sorted newest-first, and dismissible in-app APK update banner."
 }

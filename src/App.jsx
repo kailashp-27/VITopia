@@ -44,7 +44,12 @@ import {
   triggerLightHaptic,
   updateNativeMarksBaseline,
 } from "./native-bridge.js";
-import { checkForAppUpdate } from "./app-update.js";
+import {
+  checkForAppUpdate,
+  dismissUpdateVersion,
+  readDismissedUpdateVersion,
+  shouldShowUpdateBanner,
+} from "./app-update.js";
 import { isValidStudentTelemetry } from "./telemetry-filter.js";
 import {
   DEFAULT_TIMETABLE_BADGES,
@@ -139,6 +144,9 @@ export default function App() {
   const [widgetStatus, setWidgetStatus] = useState("");
   const [nativeVersion, setNativeVersion] = useState(null);
   const [appUpdate, setAppUpdate] = useState(null);
+  const [dismissedUpdateCode, setDismissedUpdateCode] = useState(() =>
+    readDismissedUpdateVersion(),
+  );
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const updateCheckedRef = useRef(false);
   const calendarAbort = useRef(null);
@@ -971,6 +979,49 @@ export default function App() {
             >
               <X size={14} />
             </button>
+          </div>
+        ) : null}
+        {screen !== "settings" &&
+        shouldShowUpdateBanner(appUpdate, dismissedUpdateCode, isNativeApp) ? (
+          <div className="app-update-banner" role="region" aria-label="App update">
+            <div className="app-update-banner-main">
+              <div className="app-update-banner-head">
+                <strong>Update available</strong>
+                <span className="settings-update-badge">
+                  v{appUpdate.versionName}
+                </span>
+              </div>
+              {appUpdate.releaseNotes ? (
+                <p className="app-update-banner-notes">
+                  {appUpdate.releaseNotes}
+                </p>
+              ) : null}
+            </div>
+            <div className="app-update-banner-actions">
+              <button
+                type="button"
+                className="button primary app-update-banner-btn"
+                onClick={() => {
+                  void triggerLightHaptic();
+                  void openNativeExternalUrl(appUpdate.downloadUrl);
+                }}
+              >
+                <Download size={14} />
+                Get APK
+              </button>
+              <button
+                type="button"
+                className="icon-button app-update-banner-close"
+                aria-label="Dismiss update banner"
+                onClick={() => {
+                  void triggerLightHaptic();
+                  const saved = dismissUpdateVersion(appUpdate.versionCode);
+                  setDismissedUpdateCode(saved ?? appUpdate.versionCode);
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
           </div>
         ) : null}
         {!ready ? (

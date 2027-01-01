@@ -9,3 +9,4 @@ artifacts/
 *.apk
 release/
 .data/
+captcha-samples/

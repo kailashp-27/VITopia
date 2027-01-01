@@ -95,3 +95,81 @@ test("Google verification stays a distinct error without invoking the image read
   await assert.rejects(prepareVerification(options), { code: error.code });
   assert.deepEqual(calls, []);
 });
+test("silent refresh retries fresh captchas up to maxAutoAttempts until reliable", async () => {
+  let loadCount = 0;
+  const freshChallenges = [
+    { image: "img-1", token: "tok-1", expiresAt: 500 },
+    { image: "img-2", token: "tok-2", expiresAt: 500 },
+    { image: "img-3", token: "tok-3", expiresAt: 500 },
+  ];
+  const results = [
+    { text: "AAAAAA", reliable: false, borderline: false },
+    { text: "BBBBBB", reliable: false, borderline: true },
+    { text: "ABC234", reliable: true, borderline: true },
+  ];
+  const out = await prepareVerification({
+    challenge: null,
+    answer: "",
+    manual: false,
+    maxAutoAttempts: 3,
+    allowBorderline: true,
+    now: () => 100,
+    load: async () => freshChallenges[loadCount++],
+    read: async (img) => results[freshChallenges.findIndex((c) => c.image === img)],
+  });
+  assert.equal(loadCount, 3);
+  assert.deepEqual(out, {
+    challenge: freshChallenges[2],
+    answer: "ABC234",
+  });
+});
+test("final attempt uses borderline prediction when enabled before manual fallback", async () => {
+  let loadCount = 0;
+  const freshChallenges = [
+    { image: "img-1", token: "tok-1", expiresAt: 500 },
+    { image: "img-2", token: "tok-2", expiresAt: 500 },
+    { image: "img-3", token: "tok-3", expiresAt: 500 },
+  ];
+  const out = await prepareVerification({
+    challenge: null,
+    answer: "",
+    manual: false,
+    maxAutoAttempts: 3,
+    allowBorderline: true,
+    now: () => 100,
+    load: async () => freshChallenges[loadCount++],
+    read: async (img) =>
+      img === "img-3"
+        ? { text: "xyz789", reliable: false, borderline: true }
+        : { text: "AAAAAA", reliable: false, borderline: false },
+  });
+  assert.equal(loadCount, 3);
+  assert.deepEqual(out, {
+    challenge: freshChallenges[2],
+    answer: "XYZ789",
+    borderline: true,
+  });
+});
+test("returns needsManual on the latest challenge when all auto attempts are uncertain", async () => {
+  let loadCount = 0;
+  const freshChallenges = [
+    { image: "img-1", token: "tok-1", expiresAt: 500 },
+    { image: "img-2", token: "tok-2", expiresAt: 500 },
+    { image: "img-3", token: "tok-3", expiresAt: 500 },
+  ];
+  const out = await prepareVerification({
+    challenge: null,
+    answer: "",
+    manual: false,
+    maxAutoAttempts: 3,
+    allowBorderline: true,
+    now: () => 100,
+    load: async () => freshChallenges[loadCount++],
+    read: async () => ({ text: "AAAAAA", reliable: false, borderline: false }),
+  });
+  assert.equal(loadCount, 3);
+  assert.deepEqual(out, {
+    challenge: freshChallenges[2],
+    needsManual: true,
+  });
+});

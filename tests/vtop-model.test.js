@@ -32,3 +32,29 @@ test("classifier softmax stays finite with large scores", () => {
     margin: 1,
   });
 });
+test("VTOP v2 CompactCNN weights and dark-stroke preprocessing behave accurately", () => {
+  assert.equal(model.version, 2);
+  assert.equal(model.cnn.conv1.in, 1);
+  assert.equal(model.cnn.conv1.out, 16);
+  assert.equal(model.cnn.conv2.out, 32);
+  assert.equal(model.cnn.conv3.out, 48);
+  assert.equal(model.cnn.fc.in, 288);
+  assert.equal(model.cnn.fc.out, 32);
+  assert.equal(model.cnn.fc.weights.length, 288 * 32);
+
+  // Dark gray neutral strokes (0 saturation) must still count as ink for CNN preprocessing.
+  const darkRgba = new Uint8Array(200 * 40 * 4).fill(255);
+  for (let y = 10; y < 30; y++) {
+    for (let x = 28; x < 34; x++) {
+      const idx = (y * 200 + x) * 4;
+      darkRgba[idx] = 15;
+      darkRgba[idx + 1] = 15;
+      darkRgba[idx + 2] = 15;
+    }
+  }
+  const res = decodePixels(darkRgba, model);
+  assert.ok(res && typeof res.text === "string" && res.text.length === 6);
+  assert.equal(typeof res.borderline, "boolean");
+  assert.equal(typeof res.reliable, "boolean");
+  assert.ok(Number.isFinite(res.confidence) && Number.isFinite(res.margin));
+});

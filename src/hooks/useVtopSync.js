@@ -229,6 +229,8 @@ export function useVtopSync({
       challenge: activeChallenge,
       answer: captcha,
       manual,
+      maxAutoAttempts: 3,
+      allowBorderline: true,
       load: () => getChallenge(signal),
       read: async (image) => {
         const { readCaptcha } = await import("../captcha-reader.js");

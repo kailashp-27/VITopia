@@ -166,7 +166,7 @@ public class BackgroundSyncWorker extends Worker {
             JSONObject challenge = getJson(apiBase + "/api/captcha", 25000);
             String image = challenge.optString("image", "");
             String captchaToken = challenge.optString("token", "");
-            String answer = BackgroundCaptchaSolver.solve(context, image);
+            String answer = BackgroundCaptchaSolver.solve(context, image, attempt >= 2);
             if (answer == null || answer.length() != 6 || captchaToken.isEmpty()) {
                 continue;
             }

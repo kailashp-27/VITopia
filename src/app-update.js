@@ -1,6 +1,7 @@
 import { apiUrl } from "./api-client.js";
 
 export const APP_MANIFEST_PATH = "/app-version.json";
+export const APP_UPDATE_DISMISSED_KEY = "vtopia-dismissed-update-version";
 export const DEFAULT_APK_DOWNLOAD_URL =
   "https://github.com/kailashp-27/VITopia/releases/latest";
 
@@ -8,6 +9,39 @@ function parsePositiveInt(value) {
   const num = Number(value);
   if (!Number.isInteger(num) || num <= 0) return null;
   return num;
+}
+
+export function readDismissedUpdateVersion(storage = globalThis.localStorage) {
+  try {
+    return parsePositiveInt(storage?.getItem?.(APP_UPDATE_DISMISSED_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function dismissUpdateVersion(
+  versionCode,
+  storage = globalThis.localStorage,
+) {
+  const parsed = parsePositiveInt(versionCode);
+  if (parsed === null) return null;
+  try {
+    storage?.setItem?.(APP_UPDATE_DISMISSED_KEY, String(parsed));
+  } catch {}
+  return parsed;
+}
+
+export function shouldShowUpdateBanner(
+  appUpdate,
+  dismissedVersionCode,
+  isNativeApp = true,
+) {
+  if (!isNativeApp || !appUpdate?.available) return false;
+  const remoteCode = parsePositiveInt(appUpdate.versionCode);
+  const dismissedCode = parsePositiveInt(dismissedVersionCode);
+  if (remoteCode === null) return false;
+  if (dismissedCode !== null && dismissedCode >= remoteCode) return false;
+  return true;
 }
 
 export function sanitizeDownloadUrl(url) {
