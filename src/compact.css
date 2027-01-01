@@ -1300,6 +1300,12 @@ body {
   line-height: 1.7;
   margin: 10px 0;
 }
+.holiday-schedule-caption {
+  margin: 12px 0 8px;
+}
+.daily-classes.is-holiday-preview {
+  opacity: 0.82;
+}
 .schedule-empty {
   padding: 28px 6px;
   color: var(--muted);

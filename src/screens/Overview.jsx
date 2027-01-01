@@ -15,6 +15,7 @@ import { academicDayStatus, todayISO } from "../calendar-utils.js";
 import {
   weekDates,
   scheduleForDate,
+  regularClassesForDate,
   classTiming,
   shiftDate,
   formatClock12,
@@ -398,6 +399,85 @@ function DailyTimetable({
   );
   const courses = data.attendance || [];
   const badgeLayout = getTimetableBadgeLayout(timetableWidget);
+
+  const renderClassList = (classList, isHolidayPreview = false) => (
+    <div
+      className={`daily-classes ${isHolidayPreview ? "is-holiday-preview" : ""}`}
+    >
+      {classList.map((item) => {
+        const timing =
+          !isHolidayPreview && date === today
+            ? classTiming(item, minutes)
+            : "upcoming";
+        const isCurrent =
+          !isHolidayPreview && date === today && timing === "current";
+        const isLab = isLabSession(item);
+        return (
+          <article
+            key={`${item.code}-${item.start}-${item.type}`}
+            className={`daily-class layout-${badgeLayout.count} ${!isHolidayPreview && date === today ? timing : ""} ${isCurrent ? "highlighted is-current" : ""} ${isLab ? "is-lab" : "is-theory"}`}
+            onClick={() => onSelectClass(item)}
+            role="button"
+            tabIndex={0}
+            aria-label={`View details for ${titles.get(item.code) || item.title || item.code}`}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelectClass(item);
+              }
+            }}
+          >
+            <div className="class-time">
+              <time>{formatClock12(item.start)}</time>
+              <small>{formatClock12(item.end)}</small>
+            </div>
+            <span
+              className={`class-type-bar ${isLab ? "is-lab" : "is-theory"}`}
+              aria-hidden="true"
+            />
+            <div className="class-info">
+              <h3 title={titles.get(item.code) || item.title || item.code}>
+                {titles.get(item.code) || item.title || item.code}
+              </h3>
+              {badgeLayout.sub.length ? (
+                <div className="class-meta-strip">
+                  {badgeLayout.sub.map((id) =>
+                    renderTimetableWidget(item, id, courses, true),
+                  )}
+                </div>
+              ) : null}
+            </div>
+            {badgeLayout.right || badgeLayout.rightBottom ? (
+              <div className="class-right">
+                {badgeLayout.right
+                  ? renderTimetableWidget(item, badgeLayout.right, courses)
+                  : null}
+                {badgeLayout.rightBottom
+                  ? renderTimetableWidget(
+                      item,
+                      badgeLayout.rightBottom,
+                      courses,
+                    )
+                  : null}
+              </div>
+            ) : null}
+          </article>
+        );
+      })}
+    </div>
+  );
+
+  const regularHolidayClasses = schedule.holiday
+    ? regularClassesForDate(timetable, date)
+    : [];
+  const weekdayLabel = new Date(`${date}T12:00:00Z`).toLocaleDateString(
+    "en-IN",
+    {
+      weekday: "long",
+      timeZone: "Asia/Kolkata",
+    },
+  );
+
   return (
     <section className="daily-timetable">
       <div className="section-heading">
@@ -447,14 +527,24 @@ function DailyTimetable({
               data.student?.name,
           );
           return (
-            <div className="holiday-oasis-card">
-              <h3 className="holiday-greeting-text">
-                {oasis.displayName
-                  ? `Enjoy your holidays, ${oasis.displayName}!`
-                  : "Enjoy your holidays!"}{" "}
-                Campus reopens in <strong>{oasis.reopenHours}h</strong>.
-              </h3>
-            </div>
+            <>
+              <div className="holiday-oasis-card">
+                <h3 className="holiday-greeting-text">
+                  {oasis.displayName
+                    ? `Enjoy your holidays, ${oasis.displayName}!`
+                    : "Enjoy your holidays!"}{" "}
+                  Campus reopens in <strong>{oasis.reopenHours}h</strong>.
+                </h3>
+              </div>
+              {regularHolidayClasses.length > 0 ? (
+                <>
+                  <p className="schedule-caption holiday-schedule-caption">
+                    Regular {weekdayLabel} timetable · Holiday
+                  </p>
+                  {renderClassList(regularHolidayClasses, true)}
+                </>
+              ) : null}
+            </>
           );
         })()
       ) : (
@@ -462,73 +552,7 @@ function DailyTimetable({
           {schedule.label ? (
             <p className="schedule-caption">{schedule.label}</p>
           ) : null}
-          <div className="daily-classes">
-            {schedule.classes.map((item) => {
-              const timing =
-                date === today ? classTiming(item, minutes) : "upcoming";
-              const isCurrent = date === today && timing === "current";
-              const isLab = isLabSession(item);
-              return (
-                <article
-                  key={`${item.code}-${item.start}-${item.type}`}
-                  className={`daily-class layout-${badgeLayout.count} ${date === today ? timing : ""} ${isCurrent ? "highlighted is-current" : ""} ${isLab ? "is-lab" : "is-theory"}`}
-                  onClick={() => onSelectClass(item)}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`View details for ${titles.get(item.code) || item.title || item.code}`}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onSelectClass(item);
-                    }
-                  }}
-                >
-                  <div className="class-time">
-                    <time>{formatClock12(item.start)}</time>
-                    <small>{formatClock12(item.end)}</small>
-                  </div>
-                  <span
-                    className={`class-type-bar ${isLab ? "is-lab" : "is-theory"}`}
-                    aria-hidden="true"
-                  />
-                  <div className="class-info">
-                    <h3
-                      title={
-                        titles.get(item.code) || item.title || item.code
-                      }
-                    >
-                      {titles.get(item.code) || item.title || item.code}
-                    </h3>
-                    {badgeLayout.sub.length ? (
-                      <div className="class-meta-strip">
-                        {badgeLayout.sub.map((id) =>
-                          renderTimetableWidget(item, id, courses, true),
-                        )}
-                      </div>
-                    ) : null}
-                  </div>
-                  {badgeLayout.right || badgeLayout.rightBottom ? (
-                    <div className="class-right">
-                      {badgeLayout.right
-                        ? renderTimetableWidget(
-                            item,
-                            badgeLayout.right,
-                            courses,
-                          )
-                        : null}
-                      {badgeLayout.rightBottom
-                        ? renderTimetableWidget(
-                            item,
-                            badgeLayout.rightBottom,
-                            courses,
-                          )
-                        : null}
-                    </div>
-                  ) : null}
-                </article>
-              );
-            })}
-          </div>
+          {renderClassList(schedule.classes, false)}
         </>
       )}
     </section>

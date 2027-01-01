@@ -22,6 +22,20 @@ export function formatClock12(clock) {
   return `${h12}:${m} ${period}`;
 }
 
+function classesForWeekday(timetable, day) {
+  return timetable?.available
+    ? (timetable.classes || [])
+        .filter((item) => item.day === day)
+        .sort((a, b) => a.start.localeCompare(b.start))
+    : [];
+}
+
+export function regularClassesForDate(timetable, date) {
+  if (!timetable?.available || !date) return [];
+  const day = DAYS[(new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7];
+  return classesForWeekday(timetable, day);
+}
+
 export function scheduleForDate(timetable, calendar, date) {
   const academic = calendar?.days?.find((day) => day.date === date);
   const status = academicDayStatus(academic);
@@ -36,11 +50,7 @@ export function scheduleForDate(timetable, calendar, date) {
     academic?.dayOrder && status === "working"
       ? academic.dayOrder.slice(0, 3).toUpperCase()
       : DAYS[(new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7];
-  const classes = timetable?.available
-    ? (timetable.classes || [])
-        .filter((item) => item.day === day)
-        .sort((a, b) => a.start.localeCompare(b.start))
-    : [];
+  const classes = classesForWeekday(timetable, day);
   return {
     available: !!timetable?.available,
     holiday: false,

@@ -10,7 +10,12 @@ import {
 } from "../lib/overview-parsers.js";
 import { fetchOverview } from "../lib/overview.js";
 import { projectAttendance } from "../src/calc.js";
-import { scheduleForDate, weekDates, classTiming } from "../src/schedule.js";
+import {
+  scheduleForDate,
+  regularClassesForDate,
+  weekDates,
+  classTiming,
+} from "../src/schedule.js";
 import { academicDayStatus, reminderCountdown } from "../src/calendar-utils.js";
 import { parseCalendarDays } from "../lib/calendar.js";
 
@@ -119,6 +124,10 @@ test("daily schedule follows working Saturday overrides and suppresses holiday c
   assert.equal(
     scheduleForDate(timetable, calendar, "2026-11-09").classes.length,
     0,
+  );
+  assert.deepEqual(
+    regularClassesForDate(timetable, "2026-11-09").map((c) => c.start),
+    ["08:00", "08:00", "14:00"],
   );
   assert.equal(scheduleForDate(null, null, "2026-11-09").available, false);
   assert.equal(weekDates("2027-01-01")[0].date, "2026-12-28");
